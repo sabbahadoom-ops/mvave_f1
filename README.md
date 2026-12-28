@@ -5,8 +5,19 @@ M-VAVE FM-1용 악기를 [fm1-dock](https://github.com/konsumer/fm1-dock) 모듈
 
 ![화면: 303, 드럼 이펙트, 드럼 편집, 믹스](docs/screens.png)
 
-> **상태:** PC 테스트를 통과했고 FM-1용 파일 [dist/acidjam.dock](dist/acidjam.dock)도 빌드됩니다. 아직 실기에서 돌려 보지 않았습니다.
-> 실제 CPU 사용량은 기기의 `GLO` 화면 오른쪽 위 `CPU 음성 + 드럼 %`에서 확인해야 합니다.
+> **상태:** [dist/acidjam.dock](dist/acidjam.dock)이 에뮬레이터 [fm1-emu](https://github.com/joakimeriksson/fm1-emu)의 fm1-dock 1.0.1에서
+> 설치·재생됩니다. 실기에서는 아직 돌려 보지 않았습니다.
+
+fm1-emu 정밀 모드(`FM1_STRICT=1`, 240 MHz)에서 잰 한 블록(5.8 ms) 대비 최대 사용률. 모두 밀린 블록 0개:
+
+| 조건 | 전체 | 그중 두 번째 코어의 드럼 |
+|---|---|---|
+| 패턴 A/A | 37 % | 29 % |
+| 드럼 D | 56 % | 50 % |
+| 드럼 D + 리버브·드라이브·크러시·에코 | 63 % | 51 % |
+| 드럼 D, 두 번째 코어를 못 쓰는 기기 | 90 % | - |
+
+기기에서는 `GLO` 화면 오른쪽 위에 `CPU 전체 + 드럼 %`가 나옵니다.
 
 ## 조작
 
