@@ -5,7 +5,7 @@ M-VAVE FM-1용 악기를 [fm1-dock](https://github.com/konsumer/fm1-dock) 모듈
 
 ![화면: 303, 드럼 이펙트, 드럼 편집, 믹스](docs/screens.png)
 
-> **상태:** PC 테스트까지 통과했습니다. 아직 FM-1용으로 빌드하거나 실기에서 돌려 보지 않았습니다.
+> **상태:** PC 테스트를 통과했고 FM-1용 파일 [dist/acidjam.dock](dist/acidjam.dock)도 빌드됩니다. 아직 실기에서 돌려 보지 않았습니다.
 > 실제 CPU 사용량은 기기의 `GLO` 화면 오른쪽 위 `CPU 음성 + 드럼 %`에서 확인해야 합니다.
 
 ## 조작
@@ -50,6 +50,10 @@ CC 74 컷오프, 71 레조넌스, 81 엔벨로프, 75 디케이, 16 액센트, 1
 ## 빌드와 설치
 
 fm1-dock 체크아웃과 그 툴체인이 필요합니다(fm1-dock의 README 참고).
+
+```bash
+export JIELI_TOOLCHAIN=~/.jieli/toolchain
+```
 
 ```bash
 python3 ../fm1-dock/tools/hbmod.py "$PWD/modules/acidjam"
