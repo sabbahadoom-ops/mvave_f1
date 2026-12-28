@@ -1,0 +1,18 @@
+# time(s) lane level  -- every voice, retriggers while ringing, a closed hat cutting an open one,
+# two hits on the same frame, quiet and loud levels
+0.000 bd 1
+0.125 ch 0.8
+0.250 sd 1
+0.375 oh 0.7
+0.500 bd 0.68
+0.550 ch 1
+0.700 lt 1
+0.820 ht 0.9
+0.900 lt 0.6
+1.000 cy 1
+1.200 sd 0.68
+1.250 sd 1
+1.500 oh 1
+2.000 bd 1
+2.000 ch 1
+2.300 ht 1
