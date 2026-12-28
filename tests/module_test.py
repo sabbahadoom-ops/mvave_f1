@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The whole module on a computer (tests/fm1_host.c): played by its keys, knobs and MIDI.
 Usage: tests/module_test.py [--dock DIR] [--out DIR]     (gcc, numpy, pillow)
---dock: a checkout of konsumer/fm1-dock (default $FM1_DOCK, else ../fm1-dock); --out keeps demo.wav and the screens."""
+--dock: a checkout of joakimeriksson/fm1-dock (default $FM1_DOCK, else ../fm1-dock); --out keeps demo.wav and the screens."""
 import argparse, os, random, struct, subprocess, sys, tempfile, wave
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np

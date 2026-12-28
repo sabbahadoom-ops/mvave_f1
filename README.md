@@ -1,6 +1,6 @@
 # mvave_f1
 
-M-VAVE FM-1용 악기를 [fm1-dock](https://github.com/konsumer/fm1-dock) 모듈로 만드는 저장소입니다.
+M-VAVE FM-1용 악기를 [fm1-dock](https://github.com/joakimeriksson/fm1-dock) 모듈로 만드는 저장소입니다.
 첫 모듈은 **ACID JAM**: 웹앱 ACID JAM BOX의 303 + 606 잼박스를 FM-1로 옮긴 것입니다.
 
 ![화면: PLAY, WRITE 303, WRITE 606, 전체 설정](docs/screens.png)
@@ -76,9 +76,22 @@ python3 tests/pat_test.py
 python3 tests/module_test.py --dock ../fm1-dock --out build
 ```
 
+```bash
+python3 tests/tanpura_test.py
+```
+
 - `dsp_test`: 303과 606을 원본 C++의 기준 녹음과 비교
 - `pat_test`: 같은 시드로 웹앱과 같은 패턴이 나오는지 60,000개 대조(해시). `app.html` 경로를 주면 웹앱 코드와 직접 비교(node 필요)
 - `module_test`: 건반·노브·MIDI로 모듈 전체를 연주(박자, 저장, 무작위 조작). `build/demo.wav`와 화면을 남김
+- `tanpura_test`: 탄푸라 엔진을 웹 탄푸라 박스의 렌더(1/3옥타브 에너지)와 비교하고, 음정·박자·끄기·코어 하나로도 같은 소리인지 확인
+
+## 탄푸라 (만드는 중)
+
+두 번째 모듈은 웹 탄푸라 박스를 옮긴 전자 탄푸라입니다. 지금은 소리 엔진([modules/tanpura](modules/tanpura))만 있고
+패널이 없어서 아직 `.dock`으로 빌드되지 않습니다. 조작 시안: [버튼과 건반](docs/tanpura-controls-1.png), [노브와 화면](docs/tanpura-controls-2.png).
+
+현 넷을 배음 최대 120개씩의 가산 합성으로 만들고 배음 계산을 두 코어가 나눕니다. 기기용 컴파일러가 만든 코드에서 계산한 예상
+사용률은 Sa가 C#3일 때 코어별 약 41 + 37 %, F2일 때 약 47 + 46 %입니다. 에뮬레이터와 실기에서는 아직 재지 않았습니다.
 
 ## 라이선스
 
