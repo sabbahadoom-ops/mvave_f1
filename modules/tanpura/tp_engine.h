@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #define TP_BLOCK 256u
+#define TP_LATER 16u                            /* in retune: a little later (more may follow) */
 #define TP_STRINGS 4u                           /* first (Pa, Ma, Ni), Sa, Sa, low Sa */
 
 typedef struct {                                /* what the second core offers (0: none) */
@@ -26,10 +27,11 @@ extern tp_param_t tp;
 
 typedef struct {
     volatile uint32_t on;                       /* the box is switched on */
-    volatile uint32_t retune;                   /* set to ask: what rings fades, the round starts again */
+    volatile uint32_t retune;                   /* set the strings (a bit each) to be let go: the round starts again. Ask
+                                                 * before a new pitch is written, or what rings follows it there */
     volatile uint32_t pluck;                    /* set bits to pluck a string by hand */
     volatile uint32_t count[TP_STRINGS];        /* plucks so far: the lights and the screen follow them */
-    volatile uint32_t t_block, one_core, partials;
+    volatile uint32_t t_block, t_core1, one_core, partials;     /* the longest times, in ticks (set to 0 to start again) */
 } tp_ctl_t;
 extern tp_ctl_t tp_ctl;
 

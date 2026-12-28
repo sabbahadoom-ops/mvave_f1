@@ -26,7 +26,7 @@ static void set(const char *s)
     if (!strncmp(s, "on=", 3)) tp_ctl.on = (uint32_t)v;
     else if (!strncmp(s, "even=", 5)) tp.even = (uint32_t)v;
     else if (!strncmp(s, "pluck=", 6)) tp_ctl.pluck = (uint32_t)v;
-    else if (!strncmp(s, "retune=", 7)) tp_ctl.retune = 1;
+    else if (!strncmp(s, "retune=", 7)) tp_ctl.retune = (uint32_t)v;
     else if (!strncmp(s, "fail=", 5)) fail_at = (int)v;
     else if (!strncmp(s, "twice=", 6)) twice = 1;
     else { fprintf(stderr, "? %s\n", s); exit(2); }

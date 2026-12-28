@@ -2,6 +2,7 @@
 
 M-VAVE FM-1용 악기를 [fm1-dock](https://github.com/joakimeriksson/fm1-dock) 모듈로 만드는 저장소입니다.
 첫 모듈은 **ACID JAM**: 웹앱 ACID JAM BOX의 303 + 606 잼박스를 FM-1로 옮긴 것입니다.
+두 번째는 **TANPURA**, 전자 탄푸라입니다([아래](#탄푸라)).
 
 ![화면: PLAY, WRITE 303, WRITE 606, 전체 설정](docs/screens.png)
 
@@ -58,7 +59,11 @@ export JIELI_TOOLCHAIN=~/.jieli/toolchain
 python3 ../fm1-dock/tools/hbmod.py "$PWD/modules/acidjam"
 ```
 
-`fm1-dock/build/modules/acidjam.dock`이 나오면 fm1-dock 설치 페이지나 `tools/dock.py deploy`로 넣습니다.
+```bash
+python3 ../fm1-dock/tools/hbmod.py "$PWD/modules/tanpura"
+```
+
+`fm1-dock/build/modules/`에 `acidjam.dock`, `tanpura.dock`이 나오면 fm1-dock 설치 페이지나 `tools/dock.py deploy`로 넣습니다.
 
 ## 테스트
 
@@ -80,18 +85,38 @@ python3 tests/module_test.py --dock ../fm1-dock --out build
 python3 tests/tanpura_test.py
 ```
 
+```bash
+python3 tests/tanpura_panel_test.py --dock ../fm1-dock --out build
+```
+
 - `dsp_test`: 303과 606을 원본 C++의 기준 녹음과 비교
 - `pat_test`: 같은 시드로 웹앱과 같은 패턴이 나오는지 60,000개 대조(해시). `app.html` 경로를 주면 웹앱 코드와 직접 비교(node 필요)
 - `module_test`: 건반·노브·MIDI로 모듈 전체를 연주(박자, 저장, 무작위 조작). `build/demo.wav`와 화면을 남김
 - `tanpura_test`: 탄푸라 엔진을 웹 탄푸라 박스의 렌더(1/3옥타브 에너지)와 비교하고, 음정·박자·끄기·코어 하나로도 같은 소리인지 확인
+- `tanpura_panel_test`: 탄푸라 모듈 전체를 건반·노브·MIDI로 연주(음정, 박자, 곡 저장, 무작위 조작). `build/tanpura-demo.wav`와 화면을 남김
 
-## 탄푸라 (만드는 중)
+## 탄푸라
 
-두 번째 모듈은 웹 탄푸라 박스를 옮긴 전자 탄푸라입니다. 지금은 소리 엔진([modules/tanpura](modules/tanpura))만 있고
-패널이 없어서 아직 `.dock`으로 빌드되지 않습니다. 조작 시안: [버튼과 건반](docs/tanpura-controls-1.png), [노브와 화면](docs/tanpura-controls-2.png).
+두 번째 모듈은 웹 탄푸라 박스의 소리를 Raagini 전자 탄푸라의 조작에 얹은 것입니다. 모드는 하나입니다.
+`PLAY`로 켜고, 건반 하나를 눌러 Sa를 정하고, `SEL`로 첫 줄(PA, MA, NI)을 고릅니다.
+
+> **상태:** [dist/tanpura.dock](dist/tanpura.dock)이 빌드되고 PC 테스트를 통과합니다. 에뮬레이터와 실기에서는 아직 돌려 보지 않았습니다.
+
+![화면: 켜짐, DETAIL 페이지, 저장](docs/tanpura-screens.png)
+
+![버튼과 건반](docs/tanpura-controls-1.png)
+
+![노브와 화면](docs/tanpura-controls-2.png)
+
+- `SELECT`(Sa 미세 조율), `FINE 1`, `A4`와 현 음량은 울리는 줄에 바로 반영됩니다. `JAWARI`, `SUSTAIN`, `JIVA`는 다음에 뜯는 줄부터입니다.
+- `ALGORITHM`은 오른쪽이 빠릅니다.
+- `SAVE`한 곡은 바로 저장됩니다. 저장하지 않은 마지막 상태는 `PLAY`로 끄고 소리가 다 사라진 뒤(보통 5초, 리버브가 길면 더)에
+  fm1-dock이 저장하므로, 울리는 중에 전원을 뽑으면 남지 않습니다. 울리는 중의 `SAVE`는 소리가 0.1초쯤 멈출 수 있습니다.
+- MIDI(10번 채널 제외): 노트는 Sa, 프로그램 체인지 1-16은 곡, CC 64는 밟을 때마다 켜기/끄기.
+- 웹앱과 다른 점: 첫 줄은 PA, MA, NI만 있습니다. 낮은 NI는 NI에서 `FINE 1`을 -92로 맞춥니다. 리버브는 컨볼루션 대신 피드백 방식입니다.
 
 현 넷을 배음 최대 120개씩의 가산 합성으로 만들고 배음 계산을 두 코어가 나눕니다. 기기용 컴파일러가 만든 코드에서 계산한 예상
-사용률은 Sa가 C#3일 때 코어별 약 41 + 37 %, F2일 때 약 47 + 46 %입니다. 에뮬레이터와 실기에서는 아직 재지 않았습니다.
+사용률은 Sa가 C#3일 때 코어별 약 41 + 37 %, F2일 때 약 47 + 46 %입니다. 실제 값은 `GLO` 화면 오른쪽 위에 나옵니다.
 
 ## 라이선스
 

@@ -47,10 +47,11 @@ static int h_bl(void *p, uint32_t n) { if (n != bnk_n) return -1; memcpy(p, bnk,
 static int h_bs(const void *p, uint32_t n) { if (n > 8176) exit(7); memcpy(bnk, p, n); bnk_n = n; bank_saves++; return 0; }
 static int h_run(void (*fn)(uint32_t), uint32_t a) { fn(a); return 1; }
 static int h_wait(void) { return c1fail ? -1 : 0; }
+static void h_kb(uint32_t n) { if (n > 127) exit(8); }
 static const hb_host_t HOST = {.abi = HB_ABI, .size = sizeof(hb_host_t), .ms = h_ms, .ticks = h_ticks, .log = h_log, .log_u32 = h_logu,
     .fill = h_fill, .text = h_text, .cv_begin = h_cvb, .cv_rect = cv_rect, .cv_line = cv_line, .cv_pixel = h_px, .cv_text = h_cvt,
     .cv_blit = h_blt, .led = h_led, .rand = h_rand, .load = h_load, .save = h_save, .midi_send = h_send, .master = h_master,
-    .blit = h_blit, .text_w = h_tw, .bank_load = h_bl, .bank_save = h_bs, .c1_run = h_run, .c1_wait = h_wait};
+    .blit = h_blit, .text_w = h_tw, .bank_load = h_bl, .bank_save = h_bs, .c1_run = h_run, .c1_wait = h_wait, .key_base = h_kb};
 
 static void shot(const char *name)
 {

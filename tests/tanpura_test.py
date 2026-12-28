@@ -65,7 +65,7 @@ a, _ = run("strings", 12, 5, "on=1", "@6:on=0")
 check("off: rings out in 1.5 s", db(cut(a, 6.0, 6.4)) > -40 and abs(cut(a, 7.6, 12)).max() == 0)
 a, _ = run("box", 20, 5, "on=1", "@6:on=0")
 check("off: the room dies away", db(cut(a, 16, 20)) < -80, f"{db(cut(a, 16, 20)):.0f} dB after 10 s")
-a, _ = run("strings", 12, 5, "on=1", "@6:sa=164.81", "@6:first=123.47", "@6:retune=1")
+a, _ = run("strings", 12, 5, "on=1", "@6:retune=15", "@6:sa=164.81", "@6:first=123.47")
 s = np.abs(np.fft.rfft(cut(a, 7.5, 11.5).sum(1) * np.hanning(4 * SR), 1 << 20)); f = np.fft.rfftfreq(1 << 20, 1 / SR)
 def at(x): return 10 * np.log10((s[(f > x * .995) & (f < x * 1.005)] ** 2).max())
 check("a new Sa: the old one is gone", at(164.81) - at(138.59) > 40, f"{at(164.81) - at(138.59):.0f} dB apart")
@@ -77,7 +77,7 @@ for sa in (46.25, 138.59, 392.0):               # the played pitch, from a long 
     m = (f > sa * .97) & (f < sa * 1.03); p = f[m][s[m].argmax()]
     check(f"in tune at {sa} Hz", abs(1200 * np.log2(p / sa)) < 1.2, f"{1200 * np.log2(p / sa):+.2f} cents")
 for k, p in enumerate((dict(sa=43.65, first=32.7, cycle=2.4, jawari=1, jiva=1, sustain=1, human=1, reverb=1, tone=0), dict(sa=415, first=392, cycle=10, jawari=0, jiva=0, sustain=0, human=0, reverb=0, tone=1))):
-    a, n = run("box", 30, 5, "on=1", "@8:retune=1", "@12:pluck=15", "@12.2:pluck=15", "@20:on=0", "@20.5:on=1", exe="san", **p)
+    a, n = run("box", 30, 5, "on=1", "@8:retune=15", "@12:pluck=15", "@12.2:pluck=15", "@20:on=0", "@20.5:on=1", exe="san", **p)
     check(f"all knobs at one end, under the sanitizers ({k + 1})", abs(a).max() < 1 and db(a) > -40, f"at most {n[0]} partials, peak {abs(a).max():.2f}")
 if A.wav:
     a, _ = run("box", 60, 11, "on=1", "@52:on=0")

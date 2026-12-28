@@ -55,6 +55,7 @@ typedef struct {
 typedef struct {
     uint32_t on, si, k, fresh;
     float t, rel, rel_dt;                       /* seconds since the pluck; the fade's gain, what a block takes off it */
+    float lev, nom, bend;                       /* its level now; the pitch it was plucked for, and what it is of that now */
     float c0, tc, tj, life, j0, gl, gr, twang;
     float att, n_env, n_lp;                     /* the pluck: 1 - its attack, the finger's noise */
     part_t p[KMAX];
@@ -70,15 +71,22 @@ static struct { osc_t o[KMAX]; rot_t r[NLOW]; uint32_t no, nr; } bank[NV];
 
 static const float PAN[TP_STRINGS] = {-0.3f, -0.1f, 0.1f, 0.3f};
 
+static float string_hz(uint32_t si)
+{
+    if (si == 0) return tp.first;
+    if (si == 2u) return tp.sa * aj_exp2f((0.4f + 2.0f * tp.human) * (1.0f / 1200.0f));     /* the two Sa beat, slowly */
+    return si == 3u ? 0.5f * tp.sa : tp.sa;
+}
+
 static void pluck(uint32_t si, float vel)
 {
     voice_t *s = 0;
-    float f0, amp, sus, tilt, pp, wob, th, r1, sp, cp, a0, a1;
+    float f0, nom, amp, sus, tilt, pp, wob, th, r1, sp, cp, a0, a1;
     uint32_t i, k;
     if (tp.level[si] <= 0.0f) return;
-    f0 = si == 0 ? tp.first : si == 3u ? 0.5f * tp.sa : tp.sa;
-    if (si == 2u) f0 *= aj_exp2f((0.4f + 2.0f * tp.human) * (1.0f / 1200.0f));  /* the two Sa beat, slowly */
+    f0 = string_hz(si);
     if (!(f0 > 8.0f)) return;
+    nom = f0;
     f0 *= aj_exp2f((rnd() - 0.5f) * 1.6f * tp.human * (1.0f / 1200.0f));
     for (i = 0; i < NV; i++) if (v[i].on && v[i].si == si && v[i].rel_dt == 0.0f) v[i].rel_dt = (float)N * DT / 0.06f;
     for (i = 0; i < NV && !s; i++) if (!v[i].on) s = &v[i];
@@ -86,7 +94,8 @@ static void pluck(uint32_t si, float vel)
     amp = 0.16f * tp.level[si] * vel;
     th = (PAN[si] + 1.0f) * (0.25f * AJ_PI);
     s->si = si; s->t = 0.0f; s->rel = 1.0f; s->rel_dt = 0.0f; s->fresh = 1;
-    s->gl = aj_cosf(th) * amp; s->gr = aj_sinf(th) * amp;
+    s->lev = tp.level[si]; s->nom = nom; s->bend = 1.0f;
+    s->gl = aj_cosf(th) * 0.16f * vel; s->gr = aj_sinf(th) * 0.16f * vel;
     sus = 2.0f + 10.0f * tp.sustain;
     s->j0 = tp.jawari;
     s->c0 = (6.5f - 4.0f * tp.jiva) * (0.92f + 0.16f * rnd());
@@ -128,6 +137,10 @@ static void control(uint32_t vi)
     voice_t *s = &v[vi];
     float t1 = s->t + (float)N * DT, c, jj, q, s0, s1, q2, ej = 0.0f, e0 = 0.0f, g, fac = 1.0f;
     uint32_t i, no = 0, nr = 0, glide = s->t < 0.4f, pass;
+    if (s->rel_dt == 0.0f) {                    /* tuned while it rings: it follows (a string let go stays as it was) */
+        float d = string_hz(s->si) / s->nom - s->bend;
+        if (d != 0.0f) { s->bend = aj_absf(d) < 2.0e-5f ? s->bend + d : s->bend + 0.25f * d; glide = 1; }
+    }
     for (pass = s->fresh ? 0u : 1u; pass < 2u; pass++) {        /* a new string: first where it is at the pluck */
         float at = pass ? t1 : 0.0f;
         c = s->c0 * aj_expf(at / s->tc);        /* the comb's first lobe, in harmonics: it climbs */
@@ -152,7 +165,7 @@ static void control(uint32_t vi)
         g = aj_exp2f(0.35f * (aj_log2f(e0 + TINY) - aj_log2f(ej + TINY)));      /* the comb takes little of the loudness */
         if (!pass) for (i = 0; i < s->k; i++) s->p[i].a = g * tg[i] + QUIET;
     }
-    if (glide) fac = 1.0f + s->twang * aj_expf(-t1 * (1.0f / 0.07f));
+    if (glide) fac = s->bend * (t1 < 1.0f ? 1.0f + s->twang * aj_expf(-t1 * (1.0f / 0.07f)) : 1.0f);
     for (i = 0; i < s->k; i++) {
         part_t *p = &s->p[i];
         float a = p->a, b = g * tg[i] + QUIET, u, r;
@@ -237,6 +250,12 @@ static void job(uint32_t c)
         run_osc(bank[i].o + share[c].from_o[i], share[c].n_o[i], b);
     }
 }
+static void job1(uint32_t c)                    /* on the second core: and how long it takes */
+{
+    uint32_t t0 = core.ticks ? core.ticks() : 0;
+    job(c);
+    if (core.ticks && (t0 = core.ticks() - t0) > tp_ctl.t_core1) tp_ctl.t_core1 = t0;
+}
 static void split(uint32_t two)                 /* the partials over the cores; core 0 keeps a third: it has the rest to do */
 {
     uint32_t i, sum = 0, left;
@@ -260,10 +279,17 @@ static void split(uint32_t two)                 /* the partials over the cores; 
 /* ---- the round */
 static uint32_t was_on, step;
 static float to_next;                           /* samples */
-static void fade_all(float sec) { uint32_t i; for (i = 0; i < NV; i++) if (v[i].on) { float d = (float)N * DT / sec; if (v[i].rel_dt < d) v[i].rel_dt = d; } }
+static void fade(uint32_t strings, float sec)   /* what was already fading goes at once: there are only so many voices */
+{
+    uint32_t i;
+    for (i = 0; i < NV; i++) if (v[i].on && strings >> v[i].si & 1u) {
+        float d = (float)N * DT / (v[i].rel_dt > 0.0f && sec < 1.0f ? 0.05f : sec);
+        if (v[i].rel_dt < d) v[i].rel_dt = d;
+    }
+}
 static void round_block(void)
 {
-    uint32_t on = tp_ctl.on, hand = tp_ctl.pluck, i;
+    uint32_t on = tp_ctl.on, hand = tp_ctl.pluck, again = tp_ctl.retune, i;
     if (hand) {
         tp_ctl.pluck = 0;
         for (i = 0; i < TP_STRINGS; i++) if (hand >> i & 1u) pluck(i, 0.95f);
@@ -271,12 +297,12 @@ static void round_block(void)
     if (on != was_on) {
         was_on = on;
         step = 0; to_next = 0.0f;
-        if (!on) fade_all(1.5f);
+        fade(15, on ? 0.25f : 1.5f);
     }
-    if (tp_ctl.retune) {
+    if (again) {
         tp_ctl.retune = 0;
-        fade_all(0.25f);
-        step = 0; to_next = 0.05f * SR;
+        if (on) fade(again, 0.25f);
+        step = 0; to_next = (again & TP_LATER ? 0.3f : 0.05f) * SR;
     }
     if (!on) return;
     if (to_next < (float)N) {
@@ -297,7 +323,7 @@ void tp_engine_strings(float *l, float *r, uint32_t n)
     tp_ctl.partials = 0;
     for (i = 0; i < NV; i++) if (v[i].on) control(i);
     split(core.run != 0);
-    on1 = core.run && core.run(job, 1);
+    on1 = core.run && core.run(job1, 1);
     job(0);
     if (core.run && !on1) job(1);
     else if (on1 && core.wait()) {              /* core 1 is held from now on */
@@ -310,7 +336,7 @@ void tp_engine_strings(float *l, float *r, uint32_t n)
         voice_t *s = &v[i];
         float *a = buf[0][i], *b = buf[1][i];
         uint32_t ha = share[0].n_r[i] | share[0].n_o[i], hb = share[1].n_r[i] | share[1].n_o[i];
-        float g = s->rel, dg = -s->rel_dt * (1.0f / (float)N), gl = s->gl, gr = s->gr;
+        float gl = s->gl, gr = s->gr, g = s->rel * s->lev, dg;
         if (!s->on) continue;
         if (!ha) a = b;
         if (ha && hb) for (j = 0; j < N; j++) a[j] += b[j];
@@ -322,10 +348,15 @@ void tp_engine_strings(float *l, float *r, uint32_t n)
                 a[j] = a[j] * (1.0f - s->att) + s->n_lp;
             }
         }
-        if (dg == 0.0f) for (j = 0; j < N; j++) { l[j] += a[j] * gl; r[j] += a[j] * gr; }
-        else for (j = 0; j < N && g > 0.0f; j++, g += dg) { l[j] += a[j] * g * gl; r[j] += a[j] * g * gr; }
-        s->rel = g;
-        if (g <= 0.0f || s->t > s->life) s->on = 0;
+        s->rel = aj_maxf(0.0f, s->rel - s->rel_dt);
+        if (s->rel_dt == 0.0f) {                /* a string let go keeps its level */
+            float d = tp.level[s->si] - s->lev;
+            s->lev += aj_absf(d) < 0.002f ? d : 0.25f * d;
+        }
+        dg = (s->rel * s->lev - g) * (1.0f / (float)N);
+        if (dg == 0.0f) for (gl *= g, gr *= g, j = 0; j < N; j++) { l[j] += a[j] * gl; r[j] += a[j] * gr; }
+        else for (j = 0; j < N; j++, g += dg) { l[j] += a[j] * g * gl; r[j] += a[j] * g * gr; }
+        if (s->rel <= 0.0f || s->t > s->life) s->on = 0;
     }
 }
 
@@ -458,5 +489,5 @@ void tp_engine_render(int32_t *out, uint32_t n)
         out[2u * i] += (int32_t)(x * 32767.0f);
         out[2u * i + 1u] += (int32_t)(y * 32767.0f);
     }
-    if (core.ticks) tp_ctl.t_block = core.ticks() - t0;
+    if (core.ticks && (t0 = core.ticks() - t0) > tp_ctl.t_block) tp_ctl.t_block = t0;
 }
