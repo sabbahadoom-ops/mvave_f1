@@ -76,15 +76,24 @@ _, s0 = run(["10 leds", f"20 key {WHITE[1]}", f"40 off {WHITE[1]}", "60 leds", f
 L = s0.split("\n"); k = 14 + WHITE[1]
 check("a tap sets a step, a tap clears it", L[0][k] == "0" and L[1][k] == "1" and L[2][k] == "0")
 check("a step turned while held stays", L[3][14 + WHITE[0]] == "1")
-rec = tap(5, SEL) + tap(8, REC) + tap(9, REC)
-a, s = run(tap(0, EDIT) + rec + tap(30, SEL) + tap(50, PLAY) + ["2010 key 7 90", "2100 off 7", "3000 leds"] + tap(3100, HOME) + ["3200 leds", "3300 end"])
+rec = tap(5, SEL) + tap(8, REC) + tap(29, REC)
+a, s = run(tap(0, EDIT) + rec + tap(60, SEL) + tap(90, PLAY) + ["2010 key 7 90", "2100 off 7", "3000 leds"] + tap(3100, HOME) + ["3200 leds", "3300 end"])
 check("REC lights its button", s.split("\n")[0][REC] == "1")
 quiet = tap(0, LFO) + [f"5 key {WHITE[8]}"] + tap(8, FX) + tap(30, FX) + [f"60 enc {K1} -25"] + tap(70, HOME)     # drums and echo off
-a, _ = run(quiet + tap(95, REC) + ["100 key 12 100", "600 off 12", "1500 end"])
+a, _ = run(quiet + tap(92, REC, 1) + tap(95, REC, 1) + ["100 key 12 100", "600 off 12", "1500 end"])
 f = np.fft.rfftfreq(8192, 1 / SR)[np.abs(np.fft.rfft(a[int(.2 * SR):int(.2 * SR) + 8192, 0] * np.hanning(8192)))[:200].argmax()]
 check("the keys play in tune", abs(f % 87.307 - 0) < 6 or abs(f % 87.307 - 87.307) < 6, f"{f:.0f} Hz, a multiple of F2")
 check("and let go", rms(a, 1.2, 1.5) < 1e-4)
 
+st = T + "/write"
+a, s = run(tap(5, REC) + ["100 key 7 90", f"120 btn {ENV}", f"130 up {ENV}", "150 off 7"]           # C2 accented
+           + ["200 key 10 90", "250 off 10"] + tap(260, LFO) + tap(300, OCTU) + ["400 key 12 90", "450 off 12"]   # D#3 sliding, F2
+           + tap(500, SEQ) + tap(560, ARP) + ["600 key 6 90", "650 key 8 90", "680 off 6", "700 off 8"]           # a tie, a rest, B1 and C#2 typed ahead
+           + [f"800 enc {ENC_ALG} 5", "3000 leds", f"3100 shot {T}/write.ppm", "3200 end"], st)
+w = open(st, "rb").read()[8:24]
+check("WRITE: note, accent, slide, up, tie, rest, typing ahead", list(w[:7]) == [0x40, 0x9F & 0x80 | 0x10 | 3, 0x85, 0x05, 0x0F, 0x2B, 0x01],
+      w[:8].hex(" "))
+check("ALGORITHM is the tempo", open(st, "rb").read()[4 + 4 + 64 + 4 + 64 + 25] == 130)
 print("effects")
 b0, _ = run(tap(50, PLAY) + ["4000 end"])
 for n, ls in {"drum filter shut": tap(0, FX) + [f"5 enc {K1} -25"], "drum drive": tap(0, FX) + [f"5 enc {K2} 40"],

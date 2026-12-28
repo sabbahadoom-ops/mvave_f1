@@ -2,7 +2,9 @@
 /* ACID JAM: a 303 and a 606 to jam on, after the web jam box. This file is the panel: keys, knobs,
  * lights, the screen, and what is kept in flash. The sound is aj_engine.c's.
  *
- * White keys: the 16 steps. Black keys: bass A B C D, drums A B C D, then three to hold: bass echo,
+ * WRITE (REC once, on the bass) takes notes as a TB-303 does: a key writes its note and goes on to the
+ * next step; accent, slide, up and down belong to the note just played; rest and tie are steps too.
+ * Otherwise, white keys: the 16 steps. Black keys: bass A B C D, drums A B C D, then three to hold: bass echo,
  * drum echo, no kick. The four knobs belong to the page (ENV: 303, FX: effects, LFO: mix, GLO: clock,
  * EDIT: the step). README.md has the whole map. */
 #include "hb_module.h"
@@ -14,11 +16,12 @@ static const hb_host_t *H;
 /* ---- what the player sees and holds */
 enum { PG_303, PG_303B, PG_FX, PG_ECHO, PG_MIX, PG_CLOCK, PG_STEP, PG_PATTERN, PG_COUNT };
 enum { F_BASS, F_DRUMS };
-enum { K_STEPS, K_PLAY, K_REC };                /* what the keys do */
+enum { K_STEPS, K_WRITE, K_PLAY, K_REC };                /* what the keys do */
 #define NJAM 16u
 static uint32_t page, focus, lane, cursor, keys_do, jam_no;
 static int32_t octave;
 static uint32_t step_held, step_used, step_was; /* a step key down: 1 + step; a knob turned meanwhile */
+static uint32_t wr_key, wr_at;                  /* WRITE: 1 + the key down, and the step last written */
 static uint32_t play_t, save_t, play_down, save_down;
 static uint8_t key_note[27];                    /* the note + 1 a key plays, 0x80 | lane a drum */
 static uint8_t last_step;                       /* what a new note copies */
@@ -113,6 +116,7 @@ static void rotate(int32_t by)
         aj_mask_set(m, rot(aj_mask(m), by, bar()));
     }
 }
+static void value(char *t, uint32_t pg, uint32_t k);
 static void turn(uint32_t knob, int32_t c)
 {
     uint32_t pg = shown_page(), k = KN[pg][knob];
@@ -154,6 +158,11 @@ static void turn(uint32_t knob, int32_t c)
                 if (aj_is_note(cur_bass()[i]))
                     cur_bass()[i] = (uint8_t)((cur_bass()[i] & (AJ_AC | AJ_SL)) | aj_step_of(aj_semi(cur_bass()[i]) + dir));
         }
+    }
+    if (keys_do == K_WRITE) {                   /* the knobs are not on the screen there */
+        char t[24];
+        value(put(put(t, LABEL[pg][knob]), " "), pg, knob);
+        say(t);
     }
     touched(D_ALL);
 }
@@ -217,18 +226,69 @@ static void play_key(uint32_t k, uint32_t vel)
         key_note[k] = 0;
     }
 }
+/* ---- WRITE, the 303's way */
+static void wr_next(void) { cursor = (cursor + 1u) % aj.len[aj.bsel]; }
+static void write_key(uint32_t k, uint32_t vel)
+{
+    uint32_t n = 29u + k;                       /* F1 .. G3: the C in the middle is the 303's low C */
+    if (vel) {
+        if (wr_key) wr_next();                  /* the last key is still down: typing ahead */
+        if (cursor >= aj.len[aj.bsel]) cursor = 0;
+        wr_key = 1u + k; wr_at = cursor;
+        cur_bass()[cursor] = (uint8_t)aj_step_of((int32_t)n - 36 - aj.p[P_ROOT]);
+        aj_live_note(n, vel);
+        key_note[k] = (uint8_t)(n + 1u);
+    } else {
+        if (key_note[k]) { aj_live_note(key_note[k] - 1u, 0); key_note[k] = 0; }
+        if (wr_key == 1u + k) { wr_key = 0; wr_next(); }
+    }
+    touched(D_ALL);
+}
+static uint32_t write_button(uint32_t id)       /* 1: it was one of WRITE's */
+{
+    uint8_t *s = cur_bass();
+    uint32_t len = aj.len[aj.bsel], prev;
+    int32_t v;
+    if (cursor >= len) cursor = 0;
+    if (wr_at >= len) wr_at = 0;
+    prev = (cursor + len - 1u) % len;
+    switch (id) {
+    case HB_BTN_ENV: if (aj_is_note(s[wr_at])) s[wr_at] ^= AJ_AC; break;
+    case HB_BTN_LFO: if (aj_is_note(s[wr_at])) s[wr_at] ^= AJ_SL; break;
+    case HB_BTN_OCT_DOWN: case HB_BTN_OCT_UP:
+        if (!aj_is_note(s[wr_at])) break;
+        v = aj_semi(s[wr_at]) + (id == HB_BTN_OCT_UP ? 12 : -12);
+        if (v >= -12 && v <= 24) s[wr_at] = (uint8_t)((s[wr_at] & (AJ_AC | AJ_SL)) | aj_step_of(v));
+        break;
+    case HB_BTN_ARP: case HB_BTN_SEQ:
+        if (wr_key) break;
+        if (id == HB_BTN_SEQ && prev != cursor && aj_is_note(s[prev])) {
+            s[cursor] = s[prev] & (uint8_t)~AJ_SL;      /* held on: the same note, slid into */
+            s[prev] |= AJ_SL;
+        } else {
+            s[cursor] = AJ_REST;
+        }
+        wr_at = cursor;
+        wr_next();
+        break;
+    default: return 0;
+    }
+    touched(D_ALL);
+    return 1;
+}
 static void keys_off(void)
 {
     uint32_t k;
     for (k = 0; k < 27u; k++) key_note[k] = 0;
     aj_live_off();
     aj_ctl.bthrow = aj_ctl.dthrow = aj_ctl.nokick = 0;
-    step_held = 0;
+    step_held = 0; wr_key = 0;
 }
 static void key(uint32_t k, uint32_t down, uint32_t vel)
 {
     uint32_t b;
     if (k > 26u) return;
+    if (keys_do == K_WRITE) { write_key(k, down ? (vel ? vel : 90u) : 0u); return; }
     if (keys_do != K_STEPS) { play_key(k, down ? (vel ? vel : 90u) : 0u); return; }
     if (WHITE[k] >= 0) { step_key((uint32_t)WHITE[k], down); return; }
     for (b = 0; BLACK[b] != k; b++) {}
@@ -293,6 +353,7 @@ static void button(uint32_t id, uint32_t down)
         return;
     }
     if (!down) return;
+    if (keys_do == K_WRITE && write_button(id)) return;
     switch (id) {
     case HB_BTN_ENV: go(PG_303, PG_303B); break;
     case HB_BTN_FX: go(PG_FX, PG_ECHO); break;
@@ -300,13 +361,15 @@ static void button(uint32_t id, uint32_t down)
     case HB_BTN_GLO: page = PG_CLOCK; break;
     case HB_BTN_EDIT: go(PG_STEP, PG_PATTERN); break;
     case HB_BTN_HOME: page = PG_303; keys_do = K_STEPS; keys_off(); break;
-    case HB_BTN_SEL: keys_off(); focus ^= 1u; break;
+    case HB_BTN_SEL: keys_off(); focus ^= 1u; if (keys_do == K_WRITE) keys_do = K_STEPS; break;
     case HB_BTN_SEQ: write_new(0); break;
     case HB_BTN_ARP: write_new(1); break;
     case HB_BTN_REC:
         keys_off();
-        keys_do = (keys_do + 1u) % 3u;
-        say(keys_do == K_STEPS ? "KEYS: STEPS" : keys_do == K_PLAY ? "KEYS: PLAY" : "KEYS: RECORD");
+        keys_do = (keys_do + 1u) % 4u;
+        if (keys_do == K_WRITE && focus == F_DRUMS) keys_do = K_PLAY;   /* (the 606 way is the step keys) */
+        if (keys_do == K_WRITE) { cursor = wr_at = 0; if (page >= PG_MIX) page = PG_303; }
+        say(keys_do == K_STEPS ? "KEYS: STEPS" : keys_do == K_WRITE ? "WRITE NOTES" : keys_do == K_PLAY ? "KEYS: PLAY" : "KEYS: RECORD");
         break;
     case HB_BTN_OCT_DOWN: case HB_BTN_OCT_UP: {
         int32_t d = id == HB_BTN_OCT_UP ? 1 : -1;
@@ -324,13 +387,19 @@ static void enc(uint32_t id, int32_t c)
     if (!c) return;
     if (id >= HB_ENC_KNOB1 && id <= HB_ENC_KNOB4) { turn(id - HB_ENC_KNOB1, c); return; }
     if (id == HB_ENC_SELECT) {
+        char t[20];
         if (focus == F_DRUMS || page == PG_MIX) lane = (uint32_t)((int32_t)lane + 8 + (c > 0 ? 1 : -1)) % 8u;
-        else cursor = (cursor + 16u + (c > 0 ? 1u : ~0u)) & 15u;
+        else {
+            uint32_t len = aj.len[aj.bsel];
+            cursor = (cursor % len + len + (c > 0 ? 1u : ~0u)) % len;
+            wr_at = cursor;
+        }
         if (page == PG_MIX && lane > 6u) lane = c > 0 ? 0 : 6;
+        if (focus == F_BASS && page != PG_MIX && keys_do != K_WRITE) { num(put(t, "STEP "), (int32_t)cursor + 1); say(t); }
     } else if (id == HB_ENC_ALGORITHM) {
         char t[20];
-        set_knob(cx_knob(), c);
-        num(put(t, "BUSY "), aj.p[cx_knob()]);
+        set_knob(P_BPM, c);
+        num(put(t, "TEMPO "), aj.p[P_BPM]);
         say(t);
         touched(0);
     } else if (id == HB_ENC_PRESETS) {
@@ -391,7 +460,11 @@ static void lights(void)
     int32_t at = focus == F_BASS ? aj_ctl.bstep : aj_ctl.dstep;
     for (k = 0; k < 27u; k++) {
         uint32_t v = 0;
-        if (keys_do != K_STEPS) {
+        if (keys_do == K_WRITE) {               /* the C's, and the note of the step last written */
+            uint32_t st = cur_bass()[wr_at];
+            v = (k + 5u) % 12u == 0u ? 2u : 0u;
+            if (key_note[k] || (aj_is_note(st) && 36 + aj.p[P_ROOT] + aj_semi(st) == 29 + (int32_t)k)) v = 1;
+        } else if (keys_do != K_STEPS) {
             v = focus == F_BASS ? (k + 5u + 12u - aj.p[P_ROOT]) % 12u == 0u ? 2u : 0u
                                 : WHITE[k] >= 0 && WHITE[k] < 7 ? 2u : 0u;
             if (key_note[k]) v = 1;
@@ -414,13 +487,18 @@ static void lights(void)
         led(HB_LED_KEY(k), v);
     }
     led(HB_BTN_PLAY, aj_ctl.playing ? (aj_ctl.end ? blink : 1u) : 2u);
-    led(HB_BTN_REC, keys_do == K_REC ? 1u : keys_do == K_PLAY ? 2u : 0u);
-    led(HB_BTN_ENV, pg <= PG_303B ? 1u : 2u);
+    led(HB_BTN_REC, keys_do == K_REC || keys_do == K_WRITE ? 1u : keys_do == K_PLAY ? 2u : 0u);
+    if (keys_do != K_WRITE) led(HB_BTN_ENV, pg <= PG_303B ? 1u : 2u);
     led(HB_BTN_FX, pg == PG_FX || pg == PG_ECHO ? 1u : 2u);
-    led(HB_BTN_LFO, pg == PG_MIX ? 1u : 2u);
+    if (keys_do != K_WRITE) led(HB_BTN_LFO, pg == PG_MIX ? 1u : 2u);
     led(HB_BTN_GLO, pg == PG_CLOCK ? 1u : 2u);
     led(HB_BTN_EDIT, pg >= PG_STEP ? 1u : 2u);
     led(HB_BTN_SEL, focus == F_DRUMS ? 1u : 2u);
+    if (keys_do == K_WRITE) {
+        uint32_t st = cur_bass()[wr_at];
+        led(HB_BTN_ENV, aj_is_note(st) && (st & AJ_AC) ? 1u : 2u);
+        led(HB_BTN_LFO, aj_is_note(st) && (st & AJ_SL) ? 1u : 2u);
+    }
     led(HB_BTN_SEQ, 2); led(HB_BTN_ARP, 2); led(HB_BTN_SAVE, 2); led(HB_BTN_HOME, 2);
     led(HB_BTN_OCT_DOWN, 2); led(HB_BTN_OCT_UP, 2);
 }
@@ -456,9 +534,9 @@ static void draw_head(void)
     H->cv_text(60, 2, 0, t, C_SOFT);
     p = num(put(t, "JAM "), (int32_t)jam_no + 1);
     H->cv_text(94, 2, 0, t, C_TEXT);
-    p = put(t, keys_do == K_STEPS ? (focus == F_BASS ? "BASS" : "DRUMS") : keys_do == K_PLAY ? "PLAY" : "REC");
+    p = put(t, keys_do == K_STEPS ? (focus == F_BASS ? "BASS" : "DRUMS") : keys_do == K_WRITE ? "WRITE" : keys_do == K_PLAY ? "PLAY" : "REC");
     (void)p;
-    H->cv_text(234 - H->text_w(0, t), 2, 0, t, keys_do == K_REC ? C_RED : focus == F_BASS ? C_ACID : C_DRUM);
+    H->cv_text(234 - H->text_w(0, t), 2, 0, t, keys_do == K_REC || keys_do == K_WRITE ? C_RED : focus == F_BASS ? C_ACID : C_DRUM);
     H->cv_blit(0, 0);
 }
 static void draw_slots(void)
@@ -494,7 +572,7 @@ static void draw_roll(void)
         H->cv_rect(x, y, st & AJ_SL ? 13 : 10, 5, st & AJ_AC ? C_HOT : C_ACID);
         if (st & AJ_AC) H->cv_rect(x, 58, 10, 3, C_HOT);
     }
-    if (focus == F_BASS && keys_do == K_STEPS) {
+    if (focus == F_BASS && keys_do <= K_WRITE) {
         int32_t x = 1 + (int32_t)cursor * 15;
         H->cv_rect(x, 0, 13, 1, C_TEXT); H->cv_rect(x, 61, 13, 1, C_TEXT);
     }
@@ -536,11 +614,38 @@ static void value(char *t, uint32_t pg, uint32_t k)
     else if (k == 2u) num(t, aj.p[cx_knob()]);
     else put(t, "<  >");
 }
+static void draw_write(void)
+{
+    static const char B[4][4] = {"ENV", "LFO", "ARP", "SEQ"}, F[4][7] = {"ACCENT", "SLIDE", "REST", "TIE"};
+    uint32_t k, st = cur_bass()[wr_at];
+    char t[24], *p;
+    H->cv_begin(240, 66, C_BG);
+    num(put(t, "STEP "), (int32_t)cursor + 1);
+    H->cv_text(4, 0, 0, t, C_TEXT);
+    if (msg_t) put(t, msg);
+    else {                                      /* what the four lamps and OCT are about */
+        p = put(num(t, (int32_t)wr_at + 1), ":");
+        if (aj_is_note(st)) {
+            int32_t n = 36 + aj.p[P_ROOT] + aj_semi(st);
+            num(put(p, NOTE_NAME[n % 12]), n / 12 - 1);
+        } else put(p, "REST");
+    }
+    H->cv_text(236 - H->text_w(0, t), 0, 0, t, msg_t ? C_HOT : C_ACID);
+    for (k = 0; k < 4u; k++) {
+        int32_t x = (int32_t)k * 60 + 3;
+        uint32_t on = k == 0u ? aj_is_note(st) && (st & AJ_AC) : k == 1u ? aj_is_note(st) && (st & AJ_SL) : k == 2u && !aj_is_note(st);
+        H->cv_text(x, 20, 0, B[k], C_SOFT);
+        H->cv_text(x, 38, 0, F[k], on ? C_HOT : C_TEXT);
+        H->cv_rect(x, 58, 54, 5, on ? C_HOT : C_CELL);
+    }
+    H->cv_blit(0, 172);
+}
 static void draw_knobs(void)
 {
     uint32_t pg = shown_page(), k;
     char t[24], *p;
     uint16_t c = pg == PG_FX || (pg == PG_PATTERN && focus == F_DRUMS) ? C_DRUM : C_ACID;
+    if (keys_do == K_WRITE) { draw_write(); return; }
     H->cv_begin(240, 66, C_BG);
     p = put(t, TITLE[pg]);
     if (pg == PG_STEP) num(put(p, " "), (int32_t)cursor + 1);
