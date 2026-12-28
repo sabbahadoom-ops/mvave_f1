@@ -319,5 +319,5 @@ void aj_jam_clean(aj_jam_t *j)
         if (j->len[i] < 1u || j->len[i] > 16u) j->len[i] = 16;
         for (k = 0; k < 16u; k++) if ((j->bass[i][k] & AJ_NOTE) > 12u) j->bass[i][k] = AJ_REST;
     }
-    j->mute &= 0x7Fu; j->bus &= 3u; j->bsel &= 3u; j->dsel &= 3u;
+    j->mute &= 0x7Fu; j->bus &= 1u; j->bsel &= 3u; j->dsel &= 3u;
 }

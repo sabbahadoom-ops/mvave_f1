@@ -57,7 +57,7 @@ static uint32_t nbev, ndev;
 
 static uint32_t dpos, bpos;                     /* the next step */
 static float to_step, to_off, step_len, since;  /* samples; to_off < 0: no gate to close */
-static uint32_t slid, ending;
+static uint32_t slid, ending, tapped;
 static uint32_t clk_n, clk_seen, clk_due, ext_idle;     /* the MIDI clock */
 static float clk_len, clk_since;
 
@@ -127,9 +127,10 @@ static void step(uint32_t at)
         uint8_t (*L)[2] = aj.drum[aj.dsel];
         float a = aj_mask(L[AJ_ACC_LANE]) >> d & 1u ? 1.0f : 0.68f;
         for (l = 0; l < AJ_LANES; l++)
-            if ((aj_mask(L[l]) >> d & 1u) && !(aj.mute >> l & 1u) && !(l == AJ_BD && aj_ctl.nokick))
+            if ((aj_mask(L[l]) >> d & 1u) && !(aj.mute >> l & 1u) && !(l == AJ_BD && aj_ctl.nokick) && !(tapped >> l & 1u))
                 drum_ev(at, l, knob(P_LV0 + l) * a);
     }
+    tapped = 0;
     len = aj.len[aj.bsel];
     i = bpos % len;
     st = aj.bass[aj.bsel][i];
@@ -150,30 +151,22 @@ static void step(uint32_t at)
     dpos = (d + 1u) % bar_len();
     bpos = (i + 1u) % len;
 }
-static void write_step(uint32_t slide, uint32_t note, uint32_t accent, uint32_t lane)
+static void tap(uint32_t lane)                  /* the 606's TAP: onto the nearest step */
 {
-    uint32_t late = since > 0.5f * step_len;    /* nearer to the next step */
-    if (lane < AJ_LANES) {
-        uint8_t *m = aj.drum[aj.dsel][lane];
-        uint32_t i = ((uint32_t)aj_ctl.dstep + late) % bar_len();
-        aj_mask_set(m, aj_mask(m) | 1u << i);
-    } else {
-        uint8_t *s = aj.bass[aj.bsel];
-        uint32_t len = aj.len[aj.bsel], i = ((uint32_t)aj_ctl.bstep + late) % len, b = (i + len - 1u) % len;
-        s[i] = (uint8_t)(aj_step_of((int32_t)note - 36 - aj.p[P_ROOT]) | (accent ? AJ_AC : 0u));
-        if (slide && b != i && aj_is_note(s[b])) s[b] |= AJ_SL;
-    }
+    uint32_t late = since > 0.5f * step_len, i = ((uint32_t)aj_ctl.dstep + late) % bar_len();
+    uint8_t *m = aj.drum[aj.dsel][lane];
+    if (late) tapped |= 1u << lane;             /* that step has sounded already */
+    aj_mask_set(m, aj_mask(m) | 1u << i);
     aj_ctl.changed++;
 }
 static void live(void)
 {
-    uint32_t rec = aj_ctl.rec && aj_ctl.playing && aj_ctl.dstep >= 0;
     while (lq_r != lq_w) {
         uint32_t e = lq[lq_r % LQ], note = e & 127u, vel = e >> 8 & 127u, i, k;
         lq_r++;
         if (e >> 16 == 1u) {                    /* a drum */
-            drum_ev(0, note, knob(P_LV0 + note) * (vel >= 100u ? 1.0f : 0.68f));
-            if (rec) write_step(0, 0, 0, note);
+            if (note < AJ_LANES) drum_ev(0, note, knob(P_LV0 + note) * (vel >= 100u ? 1.0f : 0.68f));
+            if ((e >> 15 & 1u) && aj_ctl.playing && aj_ctl.dstep >= 0) tap(note);
         } else if (e >> 16 == 2u) {
             nheld = 0;
             bass_ev(0, E_OFF, 0, 0);
@@ -184,7 +177,6 @@ static void live(void)
                 if (nheld == sizeof held) nheld--;
                 held[nheld++] = (uint8_t)note;
                 bass_ev(0, i ? E_SLIDE : E_TRIG, note, vel >= 100u);
-                if (rec) write_step(i, note, vel >= 100u, 99);
                 to_off = -1.0f; slid = 0;
             } else if (!nheld) {
                 if (i) bass_ev(0, E_OFF, 0, 0);
@@ -206,7 +198,7 @@ static void sequence(uint32_t n)
     }
     if (aj_ctl.start) {
         aj_ctl.start = 0; aj_ctl.playing = 1;
-        dpos = bpos = 0; to_step = 0.0f; ending = 0;
+        dpos = bpos = 0; to_step = 0.0f; ending = tapped = 0;
         clk_n = 0; clk_due = 1;
     }
     if (!aj_ctl.playing) take_pending();
@@ -262,7 +254,10 @@ void aj_engine_midi_rt(uint32_t st)
 }
 static void lq_put(uint32_t e) { lq[lq_w % LQ] = e; lq_w++; }
 void aj_live_note(uint32_t note, uint32_t vel) { lq_put((note & 127u) | (vel & 127u) << 8); }
-void aj_live_drum(uint32_t lane, uint32_t vel) { if (lane < AJ_LANES && vel) lq_put(lane | (vel & 127u) << 8 | 1u << 16); }
+void aj_live_drum(uint32_t lane, uint32_t vel, uint32_t write)
+{
+    if (lane < 8u && vel) lq_put(lane | (vel & 127u) << 8 | (write ? 1u << 15 : 0u) | 1u << 16);
+}
 void aj_live_off(void) { lq_put(2u << 16); }
 
 /* ---- the drums: a job for either core. It touches only what is below, dev[] and the kit */
@@ -445,7 +440,7 @@ void aj_engine_render(int32_t *out, uint32_t n)
     if (n > AJ_BLOCK) n = AJ_BLOCK;
     sequence(n);
     dk.drive = knob(P_DDRIVE); dk.crush = knob(P_CRUSH); dk.filter = knob(P_DFILT);
-    dk.vol = aj.bus & 2u ? 0.0f : knob(P_DRUMS) * 1.25f;
+    dk.vol = knob(P_DRUMS) * 1.25f;
     on1 = core.run && core.run(drum_job, n);
     if (!on1) drum_job(n);
     aj_ctl.one_core = !on1;

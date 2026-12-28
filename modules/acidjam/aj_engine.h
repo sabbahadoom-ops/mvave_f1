@@ -20,7 +20,6 @@ typedef struct {
     volatile int32_t want_b, want_d;            /* a pattern for the next bar, -1 none */
     volatile uint32_t want_jam;                 /* 1: aj_next.jam at the bar; 2: its patterns only */
     volatile uint32_t bthrow, dthrow, nokick;   /* held keys */
-    volatile uint32_t rec;                      /* live notes are written into the patterns */
     volatile uint32_t changed;                  /* counts what the engine itself changed in aj */
     volatile int32_t bstep, dstep;              /* playing now, -1 none */
     volatile uint32_t ext;                      /* following a MIDI clock */
@@ -35,6 +34,6 @@ void aj_engine_init(const aj_core_t *core);
 void aj_engine_render(int32_t *out, uint32_t n);        /* adds n (up to AJ_BLOCK) stereo frames, Q15 */
 void aj_engine_midi_rt(uint32_t st);            /* F8 FA FB FC, in the audio interrupt */
 void aj_live_note(uint32_t note, uint32_t vel); /* the main loop: the bass by hand, vel 0 lets go */
-void aj_live_drum(uint32_t lane, uint32_t vel);
+void aj_live_drum(uint32_t lane, uint32_t vel, uint32_t write);  /* write: into the pattern too, if it plays (TAP) */
 void aj_live_off(void);
 #endif

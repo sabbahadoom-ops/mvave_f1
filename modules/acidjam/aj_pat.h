@@ -29,7 +29,7 @@ typedef struct {                                /* bytes only, so it can go to t
     uint8_t drum[4][8][2];                      /* lane masks, step 0 in bit 0 of the first byte */
     uint8_t p[P_N];
     uint8_t mute;                               /* lanes, a bit each */
-    uint8_t bus;                                /* 1: bass muted, 2: drums muted */
+    uint8_t bus;                                /* 1: bass muted */
     uint8_t bsel, dsel;
 } aj_jam_t;
 
