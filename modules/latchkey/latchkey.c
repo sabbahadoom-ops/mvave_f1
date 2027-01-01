@@ -4,7 +4,7 @@
  * what is kept in flash. The sound is lk_engine.c's.
  *
  * Two parts, each with an instrument of its own. DRONE's keys latch: pressed, a note stays; pressed again, it goes. MELODY's
- * sound as long as they are held, and REC puts what they play on a loop, layer on layer. ARP says whose the keys and
+ * sound as long as they are held. REC puts what both play on a loop, layer on layer. ARP says whose the keys and
  * the knobs are, SEQ splits the keys between the two. README.md has the whole map. */
 #include "hb_module.h"
 #include "lk_engine.h"
@@ -182,22 +182,28 @@ static void add(uint32_t note, uint32_t in, uint32_t k, uint32_t vel)
     latch[nlatch].note = (uint8_t)note; latch[nlatch].key = (uint8_t)k; latch[nlatch++].inst = (uint8_t)in;
     lk_on(LK_DRONE, in, note, vel);
 }
+static void still_there(void);
 static void toggle(uint32_t note, uint32_t k, uint32_t vel)
 {
-    uint32_t in = lk.part[LK_DRONE].q[Q_INST], i = find(k, in, 1);
+    uint32_t in = lk.part[LK_DRONE].q[Q_INST], i;
+    still_there();
+    i = find(k, in, 1);
     if (i == NOBODY) i = find(note, in, 0);
     if (i != NOBODY) drop(i); else add(note, in, k, vel);
     dirty |= D_BED;
 }
 static void drop_all(void) { while (nlatch) drop(nlatch - 1u); dirty |= D_BED; }
-static void still_there(void)                   /* what the engine had no time for has gone: it is not latched any more */
+static void still_there(void)                   /* what the loop has taken over, or the engine had no time for, is not latched any more */
 {
-    uint32_t i, j;
+    static uint32_t handed;
+    uint32_t i, j, h = lk_stat.handed, took = h != handed;
     if (!lk_idle()) return;
+    handed = h;
     for (i = 0; i < nlatch;) {
         if (lk_holds(latch[i].inst, latch[i].note)) { i++; continue; }
         for (nlatch--, j = i; j < nlatch; j++) latch[j] = latch[j + 1u];
-        say("CPU FULL");
+        if (!took) say("CPU FULL");
+        dirty |= D_BED;
     }
 }
 
@@ -244,6 +250,7 @@ static void recall(uint32_t n)
 {
     const scene_t *s = &bank.s[n];
     uint32_t i, j, tune = lk.g[G_TUNE], chan = lk.g[G_CHAN];
+    lk_cmd(LKC_CLEAR, 0);                       /* (or it would take what follows) */
     for (i = 0; i < nlatch;) {                  /* what both have stays as it is */
         for (j = 0; j < s->n; j++) if (s->latch[j].note == latch[i].note && s->latch[j].inst == latch[i].inst) break;
         if (j == s->n) drop(i); else i++;
@@ -362,7 +369,7 @@ static void octave(int32_t d)
 }
 static void button(uint32_t id, uint32_t down)
 {
-    uint32_t st = lk_stat.loop;
+    uint32_t st = lk_stat.loop, i;
     if (!down) {                                /* let go in time: what a tap does */
         if (id != hold_id) return;
         hold_id = NOBODY;
@@ -387,9 +394,9 @@ static void button(uint32_t id, uint32_t down)
     case HB_BTN_OCT_DOWN: octave(-1); break;
     case HB_BTN_OCT_UP: octave(1); break;
     case HB_BTN_REC:
-        lk_cmd(LKC_REC, 0);
-        say(st == LK_EMPTY ? "PLAY TO START" : st == LK_ARMED ? "NO LOOP" : st == LK_DUB ? "LOOP PLAYS" : st == LK_REC ? "LOOP SET, ADD" : "ADD A LAYER");
-        if ((st == LK_EMPTY || st == LK_PLAY || st == LK_STOP) && part == LK_DRONE && !lk.g[G_MODE]) to_part(LK_MELODY);      /* (only a melody is taken) */
+        i = part == LK_DRONE && nlatch && (st == LK_EMPTY || st == LK_ARMED);   /* a bed that sounds is its beginning */
+        lk_cmd(LKC_REC, i);
+        say(i ? "RECORDING" : st == LK_EMPTY ? "PLAY TO START" : st == LK_ARMED ? "NO LOOP" : st == LK_DUB ? "LOOP PLAYS" : st == LK_REC ? "LOOP SET, ADD" : "ADD A LAYER");
         break;
     case HB_BTN_PLAY: lk_cmd(LKC_PLAY, 0); if (st == LK_EMPTY) say("NO LOOP YET: REC"); break;
     case HB_BTN_ARP: case HB_BTN_SEL: case HB_BTN_FX: case HB_BTN_SAVE: case HB_BTN_HOME: hold_id = id; hold_t = H->ms(); stored = 0; break;
@@ -473,20 +480,22 @@ static void led(uint32_t id, uint32_t v)
 static void lights(void)
 {
     uint32_t k, i, now = H->ms(), blink = now >> 8 & 1u, st = lk_stat.loop, in = lk.part[LK_DRONE].q[Q_INST];
-    uint8_t loop[16] = {0};
+    uint8_t loop[LK_NPART][16] = {{0}};
     lk_view_t v;
-    for (i = 0; i < LK_VOICES; i++) if (lk_view(i, &v) && v.loop && v.amp > 0.1f) loop[v.note >> 3 & 15u] |= (uint8_t)(1u << (v.note & 7u));
+    for (i = 0; i < LK_VOICES; i++) if (lk_view(i, &v) && v.loop && v.gate) loop[v.part & 1u][v.note >> 3 & 15u] |= (uint8_t)(1u << (v.note & 7u));
     for (k = 0; k < 27u; k++) {
         uint32_t on = 0, n;
         if (picking || hold_id == HB_BTN_SAVE) {
             int32_t w = WHITE[k];
             on = w < 0 || w >= (int32_t)NSCENE ? 0u : (uint32_t)w == scene ? (hold_id == HB_BTN_SAVE ? blink : 1u) : 2u;
-        } else if (is_drone(k)) {               /* lit: latched with the instrument at hand; dim: with another */
+        } else if (is_drone(k)) {               /* lit: latched with the instrument at hand; dim: with another, or the loop plays it */
             n = note_of(k, LK_DRONE);
             for (i = 0; i < nlatch; i++) if (latch[i].key == n && on != 1u) on = latch[i].inst == in ? 1u : 2u;
+            n = (uint32_t)((int32_t)n + shift) & 127u;
+            if (!on && loop[LK_DRONE][n >> 3] >> (n & 7u) & 1u) on = 2;
         } else {                                /* lit: held; dim: the loop plays it */
             n = (uint32_t)((int32_t)note_of(k, LK_MELODY) + shift) & 127u;
-            on = key_note[k] ? 1u : loop[n >> 3 & 15u] >> (n & 7u) & 1u ? 2u : 0u;
+            on = key_note[k] ? 1u : loop[LK_MELODY][n >> 3] >> (n & 7u) & 1u ? 2u : 0u;
         }
         led(HB_LED_KEY(k), on);
     }
@@ -543,8 +552,9 @@ static void draw_head(void)
 static int32_t at(uint32_t n) { int32_t x = ((int32_t)n - 21) * 240 / 91; return x < 3 ? 3 : x > 236 ? 236 : x; }
 static void draw_bed(void)                      /* every voice a light where its note is, and the notes that are latched */
 {
-    uint32_t i, j, in = inst();
+    uint32_t i, j, n, in = inst();
     int32_t x = 4, w;
+    latch_t bed[16];
     lk_view_t v;
     char t[12];
     H->cv_begin(240, 96, C_BG);
@@ -577,21 +587,24 @@ static void draw_bed(void)                      /* every voice a light where its
         num(put(t, o > 0 ? "+" : ""), o);
         right(236, 4, t, C_SOFT);
     }
-    for (i = 0; i < nlatch; i++) {         /* low to high */
+    for (n = 0; n < nlatch; n++) bed[n] = latch[n];     /* what is latched, and (key 1) what the loop holds just now */
+    for (i = 0; i < nlatch; i++) bed[i].key = 0;
+    for (i = 0; i < LK_VOICES && n < 16u; i++) if (lk_view(i, &v) && !v.part && v.loop && v.gate) { bed[n].note = v.note; bed[n].inst = v.inst; bed[n++].key = 1; }
+    for (i = 0; i < n; i++) {              /* low to high */
         uint32_t lo = NOBODY;
-        for (j = 0; j < nlatch; j++) {
+        for (j = 0; j < n; j++) {
             uint32_t k, r = 0;
-            for (k = 0; k < nlatch; k++) r += latch[k].note < latch[j].note || (latch[k].note == latch[j].note && k < j);
+            for (k = 0; k < n; k++) r += bed[k].note < bed[j].note || (bed[k].note == bed[j].note && k < j);
             if (r == i) lo = j;
         }
         if (lo == NOBODY) continue;
-        note_name(t, latch[lo].note);
+        note_name(t, bed[lo].note);
         w = H->text_w(0, t);
         if (x + w > 238) break;
-        H->cv_text(x, 79, 0, t, shade(latch[lo].inst, 16));
+        H->cv_text(x, 79, 0, t, shade(bed[lo].inst, bed[lo].key ? 10u : 16u));
         x += w + 6;
     }
-    if (!nlatch) H->cv_text(4, 79, 0, part == LK_DRONE || lk.g[G_MODE] ? "PRESS KEYS: THEY STAY" : "NOTHING LATCHED", part == LK_DRONE ? C_SOFT : C_DIM);
+    if (!n) H->cv_text(4, 79, 0, part == LK_DRONE || lk.g[G_MODE] ? "PRESS KEYS: THEY STAY" : "NOTHING LATCHED", part == LK_DRONE ? C_SOFT : C_DIM);
     H->cv_blit(0, 24);
 }
 static void draw_loop(void)
@@ -617,7 +630,7 @@ static void draw_loop(void)
             for (j = 0; j + 1u < lk_loop.layers && lk_loop.top[j + 1u] <= i; j++) {}
             if (a > 234u) a = 234;
             if (a + b > 236u) b = 236u - a;
-            H->cv_rect(2 + (int32_t)a, 18 + (int32_t)((127u - o->note) % 7u), (int32_t)(b < 2u ? 2u : b), 1, shade(o->what >> 5 < LK_NINST ? o->what >> 5 : 0u, j & 1u ? 11u : 16u));
+            H->cv_rect(2 + (int32_t)a, 18 + (int32_t)((127u - (o->note & 127u)) % (o->note & LK_BED ? 6u : 7u)), (int32_t)(b < 2u ? 2u : b), o->note & LK_BED ? 2 : 1, shade(o->what >> 5 < LK_NINST ? o->what >> 5 : 0u, j & 1u ? 11u : 16u));
         }
         j = lk_stat.pos * 236u / len;
         H->cv_rect(2 + (int32_t)(j > 234u ? 234u : j), 16, 2, 11, C_TEXT);

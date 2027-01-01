@@ -250,6 +250,32 @@ def engine_pace(c):
     x, s = eng(["0 slow 2300"] + many(D0) + [f"{D0 + 300} slow 500"] + [f"{D0 + 400 + k} off 1 {MOOG} {60 + k}" for k in range(12)] + many(D0 + 2500) + [f"{D0 + 2700} state", f"{D0 + 2700} end"])
     c("and all of them again when it can", int(s.split()[s.split().index("voices") + 1]) >= 16, s.strip())
 
+@group
+def engine_loop_bed(c):
+    """what is latched while it takes notes goes round too"""
+    P = [f"0 i 0 {ORGAN} {k} 0" for k in (1, 2, 4, 5, 6)] + [f"0 q 0 {q} 0" for q in (Q_RELEASE, Q_DRIFT, Q_ATTACK, Q_LFO)]
+    on = lambda t, n: f"{t} on 0 {ORGAN} {n} 100"
+    off = lambda t, n: f"{t} off 0 {ORGAN} {n}"
+    def run(L, end): x, s = eng(P + L + [f"{D0 + end} end"]); return (lambda t, n: level_at(x[(D0 + t) * 256:(D0 + t + 40) * 256].mean(1), hz(n))), s, x
+    # two chords: the first comes back, the second (never let go) makes room for it
+    lev, s, x = run([f"{D0 - 50} cmd {REC_} 0", on(D0, 48), on(D0 + 200, 54), off(D0 + 200, 48), f"{D0 + 400} cmd {REC_} 0", f"{D0 + 410} cmd {REC_} 0", f"{D0 + 411} state", f"{D0 + 1700} cmd {PLAY_} 0"], 2000)
+    c("chords change as they were latched, each time round", "len 400 n 2" in s and all(lev(400 * r + 100, 48) > .05 > 20 * lev(400 * r + 100, 54) and lev(400 * r + 300, 54) > .05 > 20 * lev(400 * r + 300, 48) for r in range(4)), s.strip())
+    c("PLAY stops the loop's bed", rms(x, 1850 / B, 1990 / B, OFF) < 1e-3)
+    # latched at the start and left: no seam
+    lev, s, x = run([f"{D0 - 50} cmd {REC_} 0", on(D0, 48), on(D0 + 10, 54), f"{D0 + 300} cmd {REC_} 0", f"{D0 + 310} cmd {REC_} 0"], 1500)
+    e = [rms(x, t / B, (t + 8) / B, OFF) for t in range(40, 1480, 4)]; c("what stays latched goes on without a seam", min(e) > .6 * max(e), f"{db(min(e) / max(e)):.1f} dB")
+    # a bed that was there: let go while it records, it is back at the start
+    lev, s, x = run([on(D0 - 100, 48), f"{D0} cmd {REC_} 1", off(D0 + 200, 48), on(D0 + 200, 54), f"{D0 + 400} cmd {REC_} 0", f"{D0 + 410} cmd {REC_} 0"], 1300)
+    c("a bed that was there before comes back", lev(500, 48) > .05 and lev(700, 48) < .003 and lev(700, 54) > .05 and lev(900, 48) > .05 and lev(900, 54) < .003)
+    lev, s, x = run([on(D0 - 100, 48), f"{D0} cmd {REC_} 1", on(D0 + 200, 54), off(D0 + 300, 54), f"{D0 + 400} cmd {REC_} 0", f"{D0 + 600} cmd {CLEAR_} 0"], 1000)
+    c("what was not touched is not the loop's", lev(900, 48) > .05 and lev(900, 54) < .003)
+    # over a melody: added, goes on, undone alone; stopped and played it is there at once
+    lev, s, x = run([f"{D0 - 50} cmd {REC_} 0", f"{D0} on 1 {ORGAN} 72 100", f"{D0 + 40} off 1 {ORGAN} 72", f"{D0 + 400} cmd {REC_} 0", on(D0 + 600, 48), f"{D0 + 700} cmd {REC_} 0", f"{D0 + 1000} cmd {PLAY_} 0", f"{D0 + 1200} cmd {PLAY_} 0", f"{D0 + 1700} cmd {UNDO_} 0", f"{D0 + 1701} state"], 2100)
+    c("a bed added over a melody stays", lev(750, 48) > .05 and lev(900, 48) > .05); c("stops with it, and is there at once when it plays", lev(1100, 48) < .003 and lev(1230, 48) > .05 and lev(1550, 48) > .05)
+    c("undo takes the bed and leaves the melody", lev(1800, 48) < .003 and "n 1 layers 1" in s and lev(2002, 72) > .01, s.strip())
+    lev, s, x = run([f"{D0 - 50} cmd {REC_} 0", on(D0, 48), f"{D0 + 400} cmd {REC_} 0", f"{D0 + 500} on 1 {ORGAN} 72 100", f"{D0 + 540} off 1 {ORGAN} 72", f"{D0 + 650} cmd {UNDO_} 0"], 900)
+    c("undo of a melody does not touch the bed under it", lev(700, 48) > .05 and lev(780, 48) > .05)
+
 def fuzz_engine(seed):
     r = random.Random(seed); t = 0; L = []
     for p in (0, 1):
@@ -316,11 +342,16 @@ def panel_host(c):
 @group
 def panel_loop(c):
     """REC, PLAY, SEL"""
-    L = tap(50, REC) + ["80 leds"] + note(500, 7, 200) + note(1000, 11, 200) + ["1100 leds"] + tap(1500, REC) + note(2000, 14, 200) + tap(2500, REC) + ["2700 leds"]
-    a, s = mod(L + tap(6000, PLAY) + ["6300 leds"] + [f"7000 btn {SEL}", f"8000 up {SEL}", "8100 leds", "12000 end"]); c("REC takes the keys to MELODY, blinks, records from the first key", leds(s)[ARP] == "1" and leds(s, 1)[REC] == "1" and leds(s, 1)[PLAY] == "0")
+    L = tap(20, ARP) + tap(50, REC) + ["80 leds"] + note(500, 7, 200) + note(1000, 11, 200) + ["1100 leds"] + tap(1500, REC) + note(2000, 14, 200) + tap(2500, REC) + ["2700 leds"]
+    a, s = mod(L + tap(6000, PLAY) + ["6300 leds"] + [f"7000 btn {SEL}", f"8000 up {SEL}", "8100 leds", "12000 end"]); c("REC leaves the keys with their part, blinks, records from the first key", leds(s)[ARP] == "1" and leds(s, 1)[REC] == "1" and leds(s, 1)[PLAY] == "0")
     c("plays by itself; PLAY stops, SEL held clears", leds(s, 2)[PLAY] == "1" and rms(a, 4.5, 6) > LOUD / 2 and leds(s, 3)[PLAY] == "2" and leds(s, 4)[SEL] == "0" and leds(s, 4)[PLAY] == "0" and rms(a, 11, 12) < 3e-3)
-    a, s = mod(L + tap(3000, ARP) + note(3200, 0) + ["3400 leds"] + tap(3500, REC) + ["3600 leds"] + note(3700, 16, 200) + tap(4300, REC) + tap(4500, ARP) + ["4700 leds", "4800 end"])
-    c("REC over a loop that plays goes to MELODY too, and the bed stays", leds(s, 3)[ARP] == "2" and keys(s, 3)[0] == "1" and leds(s, 4)[ARP] == "1" and leds(s, 4)[REC] == "1" and keys(s, 5)[0] == "1" and keys(s, 5)[16] == "0" and leds(s, 5)[REC] == "2")
+    a, s = mod(tap(50, REC) + note(300, 0) + note(2000, 0) + note(2050, 7) + tap(4000, REC) + ["4300 leds"] + tap(4400, REC) + ["6900 leds", "8300 leds", f"8400 btn {SEL}", f"9200 up {SEL}", "9300 leds", "30000 end"])
+    c("DRONE's keys are taken too: the loop has them, dim", leds(s)[ARP] == "2" and [keys(s, n)[0] + keys(s, n)[7] for n in range(4)] == ["20", "02", "20", "00"], " ".join(keys(s, n)[:8] for n in range(4)))
+    c("and with the loop they go", rms(a, 6, 8) > LOUD and rms(a, 29, 30) < 3e-3)
+    a, s = mod(note(100, 0) + tap(500, REC) + ["700 leds"] + note(1500, 0) + note(1520, 7) + tap(2500, REC) + tap(2600, REC) + ["3000 leds", "4200 leds", "4300 end"])
+    c("with a bed that sounds REC begins at once", leds(s)[REC] == "1" and keys(s)[0] == "1" and keys(s, 1)[0] + keys(s, 1)[7] == "20" and keys(s, 2)[0] + keys(s, 2)[7] == "02", keys(s, 1)[:8] + " " + keys(s, 2)[:8])
+    st = f"{T}/bedloop"; mod(tap(50, REC) + note(300, 0) + note(1300, 0) + note(1320, 7) + tap(2300, REC) + tap(2400, REC) + [f"2500 btn {SAVE}", *note(2700, WHITE[0]), f"2900 up {SAVE}", "4500 end"], st)
+    a, s = mod(tap(100, SAVE) + note(200, WHITE[0]) + ["1000 leds", "2000 leds", "2100 end"], st); c("a scene keeps it", keys(s)[0] + keys(s)[7] == "20" and keys(s, 1)[0] + keys(s, 1)[7] == "02", keys(s)[:8] + " " + keys(s, 1)[:8])
 
 @group
 def panel_scenes(c):
@@ -331,7 +362,7 @@ def panel_scenes(c):
         c(f"factory scene {w + 1}", (rms(a, 4, 7) > LOUD) == (w < 7) and np.abs(a).max() <= .985 and (w == 7 or "1" in leds(s)), f"{db(rms(a, 4, 7)):.0f} dB, crest {np.abs(a).max():.2f}")
     a, s = mod(note(100, 4) + [f"500 btn {SAVE}", f"1400 up {SAVE}", "1500 leds"] + note(1600, 0) + ["1900 leds"] + tap(2000, SAVE) + ["2100 leds"] + tap(2200, SAVE) + ["2300 leds", "2400 end"])
     c("SAVE held and let go: nothing; tapped twice: nothing", leds(s)[SAVE] == "2" and keys(s, 1)[0] == "1" and keys(s, 1)[4] == "1" and leds(s, 2)[SAVE] == "1" and leds(s, 3)[SAVE] == "2" and keys(s, 3)[4] == "1" and "bank 0" in s)
-    L = note(100, 4) + note(150, 9) + [f"200 enc {K1} 5"] + tap(300, REC) + note(500, 12, 200) + note(900, 16, 200) + tap(1400, REC) + tap(1500, REC) + [f"2000 btn {SAVE}", *note(2200, WHITE[2]), f"2600 up {SAVE}", "4000 leds", "6000 end"]
+    L = note(100, 4) + note(150, 9) + [f"200 enc {K1} 5"] + tap(250, ARP) + tap(300, REC) + note(500, 12, 200) + note(900, 16, 200) + tap(1400, REC) + tap(1500, REC) + [f"2000 btn {SAVE}", *note(2200, WHITE[2]), f"2600 up {SAVE}", "4000 leds", "6000 end"]
     a, s = mod(L, st); c("SAVE held and a white key keeps it", "bank 1" in s and leds(s)[SAVE] == "2", s.split("\n")[1])
     q = np.abs(a[int(2.2 * SR):int(2.6 * SR)]).max(1); q = np.convolve(q < 1e-4, np.ones(441))[:-440]; c("the sound goes down for the flash and comes back", q.max() == 441 and rms(a, 3, 4) > LOUD)
     a, s = mod(["1000 leds"] + tap(1100, SAVE) + note(1200, WHITE[2]) + ["3500 leds"] + tap(3600, ARP) + ["3700 leds", "7000 end"], st)

@@ -163,52 +163,104 @@ static void let_go(uint32_t part, uint32_t inst, uint32_t note, uint32_t loop, u
     }
 }
 
-/* ---- the loop: what the melody's keys did, in blocks */
-static struct { uint8_t on, note, inst, at; } open_[10];        /* keys down while it takes them, and where they are in it */
+/* ---- the loop: what the keys did, in blocks. A note of DRONE's that is latched while it takes them is the loop's once that is over */
+#define NOPEN 20u
+static struct { uint8_t on, part, note, inst, at; } open_[NOPEN];       /* keys down (or latched) while it takes them, and which of its notes they are */
 static void layer(void)
 {
     lk_loop_t *l = &lk_loop;
     if (l->layers && l->top[l->layers - 1u] == l->n) return;    /* (the last one is still empty) */
     if (l->layers < LK_NLAYER) l->top[l->layers++] = l->n;
 }
+static void roll(void)
+{
+    lk_stat.loop = LK_REC; lk_stat.pos = 0;
+    lk_loop.n = lk_loop.layers = 0; lk_loop.len = 0;
+    layer();
+}
 static void shut(uint32_t k, uint32_t pos)      /* one of open_: its length is known */
 {
     lk_note_t *t = &lk_loop.note[open_[k].at];
     uint32_t n = pos >= t->at ? pos - t->at : pos + lk_loop.len - t->at;
-    t->len = (uint16_t)(n ? n : lk_loop.len ? lk_loop.len - 1u : 1u);
+    t->len = (uint16_t)(n ? n : lk_loop.len && open_[k].part ? lk_loop.len - 1u : 1u);
     open_[k].on = 0;
 }
-static void shut_all(uint32_t pos) { uint32_t k; for (k = 0; k < 10u; k++) if (open_[k].on) shut(k, pos); }
-static void took(uint32_t inst, uint32_t note, uint32_t vel)
+static void hand(uint32_t k, uint32_t len, uint32_t left)       /* a latched note becomes the loop's, and goes on sounding for left */
+{
+    uint32_t i, in = open_[k].inst, n = open_[k].note;
+    lk_loop.note[open_[k].at].len = (uint16_t)len;
+    open_[k].on = 0;
+    for (i = 0; i < NV_DRONE; i++) {
+        voice_t *v = &lk_voice[i];
+        if (!v->on) continue;
+        if (v->pend == n + 1u && v->pinst == in && !v->ploop) { v->ploop = 1; v->pleft = left; }
+        else if (v->gate && !v->mute && !v->loop && v->note == n && v->inst == in) { v->loop = 1; v->left = left; }
+    }
+    lk_stat.handed++;
+}
+static void shut_part(uint32_t part, uint32_t pos) { uint32_t k; for (k = 0; k < NOPEN; k++) if (open_[k].on && open_[k].part == part) shut(k, pos); }
+static void took(uint32_t part, uint32_t inst, uint32_t note, uint32_t vel)
 {
     lk_loop_t *l = &lk_loop;
     uint32_t k, st = lk_stat.loop;
-    if (st == LK_ARMED) { lk_stat.loop = st = LK_REC; lk_stat.pos = 0; l->n = l->layers = 0; l->len = 0; layer(); }
+    if (st == LK_ARMED) { roll(); st = LK_REC; }
     if (st != LK_REC && st != LK_DUB) return;
     if (l->n >= LK_NLOOP) { lk_stat.full++; return; }
     l->note[l->n].at = (uint16_t)lk_stat.pos; l->note[l->n].len = 0;
-    l->note[l->n].note = (uint8_t)note; l->note[l->n].what = (uint8_t)(inst << 5 | vel >> 2);
-    for (k = 0; k < 10u; k++) if (!open_[k].on) { open_[k].on = 1; open_[k].note = (uint8_t)note; open_[k].inst = (uint8_t)inst; open_[k].at = l->n; break; }
-    if (k == 10u) l->note[l->n].len = 20;
+    l->note[l->n].note = (uint8_t)(note | (part ? 0u : LK_BED)); l->note[l->n].what = (uint8_t)(inst << 5 | vel >> 2);
+    for (k = 0; k < NOPEN && open_[k].on; k++) {}
+    if (k == NOPEN) l->note[l->n].len = 20;
+    else { open_[k].on = 1; open_[k].part = (uint8_t)part; open_[k].note = (uint8_t)note; open_[k].inst = (uint8_t)inst; open_[k].at = l->n; }
     l->n++;
 }
-static void took_off(uint32_t inst, uint32_t note)
+static void took_off(uint32_t part, uint32_t inst, uint32_t note)
 {
-    uint32_t k;
-    for (k = 0; k < 10u; k++) if (open_[k].on && open_[k].note == note && (open_[k].inst == inst || inst == LK_ANY)) shut(k, lk_stat.pos);
+    lk_loop_t *l = &lk_loop;
+    uint32_t k, n = 0, st = lk_stat.loop;
+    for (k = 0; k < NOPEN; k++) if (open_[k].on && open_[k].part == part && open_[k].note == note && (open_[k].inst == inst || inst == LK_ANY)) { shut(k, lk_stat.pos); n++; }
+    /* latched before it began, and let go now: each time round it is there from the start until here */
+    if (part || n || (st != LK_REC && st != LK_DUB) || !lk_stat.pos || l->n >= LK_NLOOP || !lk_holds(inst, note)) return;
+    for (k = 0; k < NV_DRONE; k++) if (lk_voice[k].on && lk_voice[k].note == note && lk_voice[k].inst == inst) n = lk_voice[k].vel;
+    l->note[l->n].at = 0; l->note[l->n].len = (uint16_t)lk_stat.pos;
+    l->note[l->n].note = (uint8_t)(note | LK_BED); l->note[l->n++].what = (uint8_t)(inst << 5 | n >> 2);
 }
+static void loop_on(const lk_note_t *t, uint32_t left)
+{
+    uint32_t i, in = t->what >> 5, n = t->note & 127u;
+    if (in >= LK_NINST) return;
+    if (t->note & LK_BED) for (i = 0; i < NV_DRONE; i++) {      /* it sounds still: it just goes on */
+        voice_t *v = &lk_voice[i];
+        if (v->on && v->gate && !v->mute && v->loop && v->note == n && v->inst == in) { if (v->left < left) v->left = left; return; }
+    }
+    begin(t->note & LK_BED ? LK_DRONE : LK_MELODY, in, n, (t->what & 31u) * 4u + 2u, 1, left);
+}
+static void loop_quiet(void) { let_go(LK_MELODY, 0, 0, 1, 1); let_go(LK_DRONE, 0, 0, 1, 1); }
 static void loop_state(uint32_t st)
 {
-    uint32_t was = lk_stat.loop;
+    uint32_t was = lk_stat.loop, k, len;
     if (was == LK_REC) {                        /* it is as long as this */
-        lk_loop.len = (uint16_t)(lk_stat.pos < 20u ? 20u : lk_stat.pos);
-        shut_all(lk_loop.len);
-        lk_stat.pos = lk_loop.len - 1u;         /* (the next tick is its first) */
+        len = lk_stat.pos < 20u ? 20u : lk_stat.pos;
+        lk_loop.len = (uint16_t)len;
+        shut_part(LK_MELODY, len);
+        for (k = 0; k < NOPEN; k++) if (open_[k].on) {          /* latched at the start: all the way round. Later: until the start comes back */
+            uint32_t at = lk_loop.note[open_[k].at].at;
+            if (at < 172u && at < len / 4u) hand(k, len, at); else hand(k, at < len ? len - at : 1u, 0);
+        }
+        lk_stat.pos = len - 1u;                 /* (the next tick is its first) */
         if (!lk_loop.n) st = LK_EMPTY;
-    } else if (was == LK_DUB) shut_all(lk_stat.pos);
-    if (was == LK_STOP && (st == LK_PLAY || st == LK_DUB)) lk_stat.pos = lk_loop.len - 1u;
+    } else if (was == LK_DUB) {
+        shut_part(LK_MELODY, lk_stat.pos);
+        for (k = 0; k < NOPEN; k++) if (open_[k].on) hand(k, lk_loop.len, lk_loop.len);
+    }
+    if (was == LK_STOP && (st == LK_PLAY || st == LK_DUB)) {
+        lk_stat.pos = lk_loop.len - 1u;
+        for (k = 0; k < lk_loop.n; k++) {       /* the bed that reaches over the end is there at once */
+            const lk_note_t *t = &lk_loop.note[k];
+            if (t->note & LK_BED && t->at && t->at < lk_loop.len && (uint32_t)t->at + t->len > lk_loop.len) loop_on(t, (uint32_t)t->at + t->len - lk_loop.len);
+        }
+    }
     if (st == LK_DUB) layer();
-    if (st == LK_STOP || st == LK_EMPTY || st == LK_ARMED) { let_go(LK_MELODY, 0, 0, 1, 1); lk_stat.pos = 0; }
+    if (st == LK_STOP || st == LK_EMPTY || st == LK_ARMED) { loop_quiet(); lk_stat.pos = 0; }
     lk_stat.loop = st;
 }
 static void loop_tick(void)
@@ -222,14 +274,12 @@ static void loop_tick(void)
     }
     if ((st != LK_PLAY && st != LK_DUB) || !l->len) return;
     if (pos >= l->len) { pos = 0; if (st == LK_DUB) layer(); }
-    for (i = 0; i < 10u; i++)                   /* (held all the way round) */
-        if (open_[i].on && l->note[open_[i].at].at == pos) { l->note[open_[i].at].len = (uint16_t)(l->len - 1u); open_[i].on = 0; }
-    lk_stat.pos = pos;
-    for (i = 0; i < l->n; i++)
-        if (l->note[i].at == pos && l->note[i].len) {
-            uint32_t w = l->note[i].what;
-            if (w >> 5 < LK_NINST) begin(LK_MELODY, w >> 5, l->note[i].note, (w & 31u) * 4u + 2u, 1, l->note[i].len);
+    for (i = 0; i < NOPEN; i++)                 /* (held all the way round) */
+        if (open_[i].on && l->note[open_[i].at].at == pos) {
+            if (open_[i].part) { l->note[open_[i].at].len = (uint16_t)(l->len - 1u); open_[i].on = 0; } else hand(i, l->len, l->len);
         }
+    lk_stat.pos = pos;
+    for (i = 0; i < l->n; i++) if (l->note[i].at == pos && l->note[i].len) loop_on(&l->note[i], l->note[i].len);
 }
 
 /* ---- the keys: what MONO makes of them */
@@ -255,9 +305,9 @@ static void played(uint32_t part, uint32_t inst, uint32_t note, uint32_t vel)
 }
 static void key_on(uint32_t part, uint32_t inst, uint32_t note, uint32_t vel)
 {
+    took(part, inst, note, vel);
     if (part == LK_MELODY) {
         uint32_t i, n = 0;
-        took(inst, note, vel);
         for (i = 0; i < nheld; i++) if (held[i].note != note) held[n++] = held[i];
         if (n == 10u) { for (i = 1; i < 10u; i++) held[i - 1u] = held[i]; n = 9; }
         held[n].note = (uint8_t)note; held[n].inst = (uint8_t)inst; held[n].vel = (uint8_t)vel;
@@ -268,9 +318,9 @@ static void key_on(uint32_t part, uint32_t inst, uint32_t note, uint32_t vel)
 }
 static void key_off(uint32_t part, uint32_t inst, uint32_t note)
 {
+    took_off(part, inst, note);
     if (part == LK_MELODY) {
         uint32_t i, n = 0, top = nheld && held[nheld - 1u].note == note;
-        took_off(inst, note);
         for (i = 0; i < nheld; i++) if (held[i].note != note) held[n++] = held[i];
         nheld = n;
         if (lk.part[part].q[Q_MONO] && n) {     /* back to the key still down */
@@ -285,7 +335,8 @@ static void command(uint32_t what, uint32_t arg)
     uint32_t st = lk_stat.loop, i;
     switch (what) {
     case LKC_REC:
-        loop_state(st == LK_EMPTY ? LK_ARMED : st == LK_ARMED ? LK_EMPTY : st == LK_DUB ? LK_PLAY : LK_DUB);
+        if (arg && (st == LK_EMPTY || st == LK_ARMED)) roll();
+        else loop_state(st == LK_EMPTY ? LK_ARMED : st == LK_ARMED ? LK_EMPTY : st == LK_DUB ? LK_PLAY : LK_DUB);
         break;
     case LKC_PLAY:
         if (st == LK_ARMED || st == LK_EMPTY) loop_state(LK_EMPTY);
@@ -294,21 +345,27 @@ static void command(uint32_t what, uint32_t arg)
     case LKC_STOP: if (st == LK_PLAY || st == LK_DUB || st == LK_REC) { if (st == LK_REC) loop_state(LK_PLAY); loop_state(LK_STOP); } break;
     case LKC_UNDO: {
         lk_loop_t *l = &lk_loop;
-        for (i = 0; i < 10u; i++) open_[i].on = 0;
+        for (i = 0; i < NOPEN; i++) open_[i].on = 0;
         if (st == LK_REC) { loop_state(LK_EMPTY); l->n = l->layers = 0; l->len = 0; lk_stat.loop = LK_ARMED; break; }
         while (l->layers) { uint32_t n = l->top[--l->layers]; if (n < l->n) { l->n = (uint8_t)n; break; } }
         let_go(LK_MELODY, 0, 0, 1, 1);
+        for (i = 0; i < NV_DRONE; i++) {        /* of the bed only what is not in it any more */
+            uint32_t k;
+            for (k = 0; k < l->n && (l->note[k].note != (lk_voice[i].note | LK_BED) || l->note[k].what >> 5 != lk_voice[i].inst); k++) {}
+            if (lk_voice[i].on && lk_voice[i].loop && k == l->n) lk_voice[i].gate = 0;
+            if (lk_voice[i].on && lk_voice[i].pend && lk_voice[i].ploop) lk_voice[i].pend = 0;
+        }
         if (!l->n) { l->layers = 0; l->len = 0; lk_stat.loop = LK_EMPTY; lk_stat.pos = 0; }
         else if (st == LK_DUB) layer();
         break;
     }
     case LKC_CLEAR:
-        for (i = 0; i < 10u; i++) open_[i].on = 0;
+        for (i = 0; i < NOPEN; i++) open_[i].on = 0;
         lk_stat.loop = LK_STOP; loop_state(LK_EMPTY);
         lk_loop.n = lk_loop.layers = 0; lk_loop.len = 0;
         break;
     case LKC_LOAD:
-        for (i = 0; i < 10u; i++) open_[i].on = 0;
+        for (i = 0; i < NOPEN; i++) open_[i].on = 0;
         lk_stat.loop = LK_STOP; loop_state(LK_EMPTY);
         lk_loop = lk_loop_in;
         if (lk_loop.n > LK_NLOOP || lk_loop.layers > LK_NLAYER || lk_loop.len > LK_LOOP_MAX || (lk_loop.n && lk_loop.len < 20u)) lk_loop.n = 0;
@@ -322,7 +379,7 @@ static void command(uint32_t what, uint32_t arg)
     case LKC_OFF: {
         uint32_t p = arg & 1u;
         let_go(p, 0, 0, 0, 1);
-        if (p) { nheld = 0; if (st == LK_REC || st == LK_DUB) shut_all(lk_stat.pos); }
+        if (p) { nheld = 0; if (st == LK_REC || st == LK_DUB) shut_part(LK_MELODY, lk_stat.pos); }
         for (i = first(p); i < past(p) && arg & 2u; i++) if (lk_voice[i].on) { lk_voice[i].mute = 1; lk_voice[i].pend = 0; }
         break;
     }
@@ -500,7 +557,7 @@ uint32_t lk_view(uint32_t i, lk_view_t *o)
 {
     const voice_t *v = &lk_voice[i];
     if (!v->on) return 0;
-    o->part = i >= NV_DRONE; o->inst = v->inst; o->note = v->note; o->loop = v->loop;
+    o->part = i >= NV_DRONE; o->inst = v->inst; o->note = v->note; o->loop = v->loop; o->gate = v->gate;
     o->amp = v->amp;
     if (v->inst == LK_PIANO) {                  /* (its strings die by themselves) */
         float a = lk_absf(v->u.p.q[1][0]) + lk_absf(v->u.p.q[1][1]), b = lk_absf(v->u.p.q[1][2]) + lk_absf(v->u.p.q[1][3]);
@@ -513,7 +570,7 @@ uint32_t lk_holds(uint32_t inst, uint32_t note)
     uint32_t i;
     for (i = 0; i < NV_DRONE; i++) {
         const voice_t *v = &lk_voice[i];
-        if (v->on && ((v->gate && !v->mute && v->note == note && v->inst == inst) || (v->pend == note + 1u && v->pinst == inst))) return 1;
+        if (v->on && ((v->gate && !v->mute && !v->loop && v->note == note && v->inst == inst) || (v->pend == note + 1u && v->pinst == inst && !v->ploop))) return 1;
     }
     return 0;
 }
