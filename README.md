@@ -3,6 +3,8 @@
 M-VAVE FM-1용 악기를 [fm1-dock](https://github.com/konsumer/fm1-dock) 모듈로 만드는 저장소입니다.
 첫 모듈은 **ACID JAM**: 웹앱 ACID JAM BOX의 303 + 606 잼박스를 FM-1로 옮긴 것입니다.
 
+**LATCHKEY**는 누른 건반이 남아 앰비언트를 깔고, 그 위에 멜로디를 쌓는 악기입니다([아래](#latchkey)).
+
 ![화면: PLAY, WRITE 303, WRITE 606, 전체 설정](docs/screens.png)
 
 > **상태:** [dist/acidjam.dock](dist/acidjam.dock)이 에뮬레이터 [fm1-emu](https://github.com/joakimeriksson/fm1-emu)의 fm1-dock 1.0.1에서
@@ -46,6 +48,18 @@ CC 74 컷오프, 71 레조넌스, 81 엔벨로프, 75 디케이, 16 액센트, 1
 - 건반 자유 연주와 303 실시간 녹음은 없습니다. 303은 외부 MIDI로 칠 수 있습니다.
 - 확정본(P/O 키)은 `SAVE` 짧게/길게가 대신합니다.
 
+## LATCHKEY
+
+멜로트론, 그랜드 피아노, 해먼드, 무그, [DR⊙NE](https://github.com/MatejGyarfas/drone-fm1)의 합창을 쓰는 모듈입니다.
+누른 건반이 계속 울리며 드론을 깔고(최대 8음), 2분까지의 루프에 멜로디를 한 겹씩 얹습니다.
+
+![화면: 합창을 깔고, 멜로디 세 겹을 얹고, 장면을 고르고, 장면 위에 연주](docs/latchkey-screens.png)
+
+> **상태:** [dist/latchkey.dock](dist/latchkey.dock)이 에뮬레이터 [fm1-emu](https://github.com/joakimeriksson/fm1-emu)의 fm1-dock에서
+> 설치·재생됩니다(가장 무거운 연주에서 최대 78 %, 밀린 블록 0개). 실기에서는 아직 돌려 보지 않았습니다.
+
+조작, 장면, MIDI, CPU, 출처, 빌드, 테스트는 **[modules/latchkey/README.md](modules/latchkey/README.md)**에 있습니다.
+
 ## 빌드와 설치
 
 fm1-dock 체크아웃과 그 툴체인이 필요합니다(fm1-dock의 README 참고).
@@ -84,3 +98,6 @@ python3 tests/module_test.py --dock ../fm1-dock --out build
 
 GPL-3.0-only (fm1-dock 모듈). 303은 Robin Schmidt의 Open303, 606은 Matthew Fecher / AudioKit Pro의 Super 606에서 왔고 둘 다 MIT입니다:
 [LICENSE-Open303.txt](modules/acidjam/LICENSE-Open303.txt), [LICENSE-Super606.txt](modules/acidjam/LICENSE-Super606.txt).
+
+LATCHKEY의 합창과 잔향은 PHRAGMENTS(Matej Gyarfas)의 DR⊙NE에서 왔고 GPL-3.0입니다([LICENSE-GPL-3.0.txt](modules/latchkey/LICENSE-GPL-3.0.txt)).
+멜로트론과 피아노의 재료는 Versilian Studios의 VSCO 2 CE와 VCSL 녹음입니다(CC0).

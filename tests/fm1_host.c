@@ -2,7 +2,7 @@
 /* The module on a computer: fm1-dock's own drawing code and font, a fake panel, the second core as a
  * plain call. Reads a script from stdin, one line each, times in ms:
  *   T btn ID | T up ID | T enc ID CLICKS | T key K [VEL] | T off K | T midi ST D1 D2 | T shot FILE.ppm
- *   T leds | T core1fail | T end
+ *   T leds | T core1fail | T trans N (TRANSPOSE) | T arp 0/1 (the host takes the keys) | T play NOTE VEL (its arpeggio plays) | T end
  * Writes OUT.raw (int16 stereo, 44.1 kHz, block after block) and prints the lights asked for.
  * Build (tests/module_test.py does): -I fm1-dock/firmware/{src,gen,dock} */
 #include <stdint.h>
@@ -45,12 +45,29 @@ static void h_blit(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t *p
 static int32_t h_tw(uint32_t b, const char *s) { return text_w(b ? &FONT_L : &FONT_S, s); }
 static int h_bl(void *p, uint32_t n) { if (n != bnk_n) return -1; memcpy(p, bnk, n); return 0; }
 static int h_bs(const void *p, uint32_t n) { if (n > 8176) exit(7); memcpy(bnk, p, n); bnk_n = n; bank_saves++; return 0; }
+static int h_bln(uint32_t i, void *p, uint32_t n) { (void)i; (void)p; (void)n; return -1; }
+static int h_bsn(uint32_t i, const void *p, uint32_t n) { (void)i; (void)p; (void)n; return -1; }
+static uint32_t h_bfree(void) { return 0; }
+static const void *h_pack(const char *s, uint32_t *n) { (void)s; *n = 0; return 0; }
+static int trans, arp;
+static uint8_t asked[27];                       /* what a key was given, + 1 (255: nothing), until it is up again */
+static uint32_t h_knote(uint32_t n, uint32_t k, uint32_t v)
+{ if (k > 26) exit(9); if (v && !asked[k]) asked[k] = (uint8_t)(arp || n + (uint32_t)trans > 127 ? 255 : n + (uint32_t)trans + 1);
+  return asked[k] == 255 ? HB_NO_NOTE : asked[k] ? asked[k] - 1u : n; }
+static void (*play_)(uint32_t, uint32_t);
+static void h_pentry(void (*f)(uint32_t, uint32_t)) { play_ = f; }
+static void h_kch(uint32_t c) { (void)c; }
+static char sname[64];
+static void h_sname(const char *s) { snprintf(sname, sizeof sname, "%s", s); }
 static int h_run(void (*fn)(uint32_t), uint32_t a) { fn(a); return 1; }
 static int h_wait(void) { return c1fail ? -1 : 0; }
+static void h_kb(uint32_t n) { if (n > 127) exit(8); }
 static const hb_host_t HOST = {.abi = HB_ABI, .size = sizeof(hb_host_t), .ms = h_ms, .ticks = h_ticks, .log = h_log, .log_u32 = h_logu,
     .fill = h_fill, .text = h_text, .cv_begin = h_cvb, .cv_rect = cv_rect, .cv_line = cv_line, .cv_pixel = h_px, .cv_text = h_cvt,
+    .bank_load_n = h_bln, .bank_save_n = h_bsn, .bank_free = h_bfree, .pack_find = h_pack, .key_note = h_knote, .play_entry = h_pentry,
+    .key_ch = h_kch, .sound_name = h_sname,
     .cv_blit = h_blt, .led = h_led, .rand = h_rand, .load = h_load, .save = h_save, .midi_send = h_send, .master = h_master,
-    .blit = h_blit, .text_w = h_tw, .bank_load = h_bl, .bank_save = h_bs, .c1_run = h_run, .c1_wait = h_wait};
+    .blit = h_blit, .text_w = h_tw, .bank_load = h_bl, .bank_save = h_bs, .c1_run = h_run, .c1_wait = h_wait, .key_base = h_kb};
 
 static void shot(const char *name)
 {
@@ -94,9 +111,12 @@ int main(int argc, char **argv)
         else if (!strcmp(cmd, "up")) hb_module.ui(HB_EV_BTN_UP | (uint32_t)x, 0);
         else if (!strcmp(cmd, "enc")) hb_module.ui(HB_EV_ENC | (uint32_t)x, y);
         else if (!strcmp(cmd, "key")) hb_module.ui(HB_EV_KEY_DOWN | (uint32_t)x, y);
-        else if (!strcmp(cmd, "off")) hb_module.ui(HB_EV_KEY_UP | (uint32_t)x, 0);
+        else if (!strcmp(cmd, "off")) { hb_module.ui(HB_EV_KEY_UP | (uint32_t)x, 0); if (x >= 0 && x < 27) asked[x] = 0; }
         else if (!strcmp(cmd, "midi")) hb_module.midi((uint32_t)x, (uint32_t)y, (uint32_t)z);
         else if (!strcmp(cmd, "core1fail")) c1fail = 1;
+        else if (!strcmp(cmd, "trans")) trans = x;
+        else if (!strcmp(cmd, "arp")) arp = x;
+        else if (!strcmp(cmd, "play")) { if (play_) play_((uint32_t)x, (uint32_t)y); }
         else if (!strcmp(cmd, "shot")) { for (int i = 0; i < 8; i++) hb_module.draw(0); shot(a); }
         else if (!strcmp(cmd, "leds")) { hb_module.draw(0); for (int i = 0; i < 41; i++) putchar('0' + (int)leds[i]); putchar('\n'); }
         else if (!strcmp(cmd, "end")) break;
