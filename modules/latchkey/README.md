@@ -119,6 +119,8 @@ fm1-emu 정밀 모드(`FM1_STRICT=1`, 240 MHz)에서 잰 한 블록(5.8 ms) 대�
 uv run --with python-rtmidi tools/dock.py deploy ../mvave_f1/dist/latchkey.dock
 ```
 
+212 KiB로 큰 모듈이라, 다른 추가 모듈이 많으면 기기에 자리가 모자랄 수 있습니다. ACID JAM과는 함께 들어갑니다.
+
 **빌드:** fm1-dock 체크아웃과 그 툴체인이 필요합니다([준비](../../README.md#빌드와-설치)). 결과는 `fm1-dock/build/modules/latchkey.dock`입니다.
 
 ```bash
