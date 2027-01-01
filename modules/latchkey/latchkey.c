@@ -357,12 +357,13 @@ static void held(uint32_t id)
     else if (id == HB_BTN_SEL) { lk_cmd(LKC_CLEAR, 0); say("LOOP CLEARED"); dirty |= D_LOOP; }
     else if (id == HB_BTN_FX) { froze = !froze; lk_cmd(LKC_FREEZE, froze); say(froze ? "FROZEN" : "UNFROZEN"); dirty |= D_HEAD; }
 }
-static void octave(int32_t d)
+static void octave(int32_t d)                   /* the keys' octave: split, they are both parts', which move together and keep their distance */
 {
     char t[20];
-    int32_t o = lk.part[part].q[Q_OCT] + d;
-    if (o < 0 || o > 6) return;
-    lk.part[part].q[Q_OCT] = (uint8_t)o;
+    uint32_t p;
+    int32_t o = lk.part[part].q[Q_OCT] + d, u = lk.part[part ^ 1u].q[Q_OCT] + d;
+    if (o < 0 || o > 6 || (lk.g[G_MODE] && (u < 0 || u > 6))) { say("NO FURTHER"); return; }
+    for (p = 0; p < LK_NPART; p++) if (p == part || lk.g[G_MODE]) lk.part[p].q[Q_OCT] = (uint8_t)(lk.part[p].q[Q_OCT] + d);
     num(put(t, o > 3 ? "OCTAVE +" : "OCTAVE "), o - 3);
     say(t);
     touched();

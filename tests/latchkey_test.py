@@ -324,6 +324,25 @@ def panel_latch(c):
     a, s = mod(tap(20, ARP) + [f"100 key 10 100"] + tap(200, ARP) + note(300, 3) + ["400 leds", "500 off 10", "600 leds"] + tap(650, ARP) + ["700 leds", "9000 end"]); c("a melody note held while the keys go over to DRONE", keys(s, 2)[10] == "0" and keys(s, 1)[3] == "1")
 
 @group
+def panel_split_octave(c):
+    """split, OCT moves both sides"""
+    def pk(pre, k, hold):
+        a, _ = mod(tap(5, SEQ) + pre + note(600, k, hold) + ["2400 end"]); y = a[int(1.2 * SR):int(1.7 * SR)].mean(1)
+        return float(np.fft.rfftfreq(1 << 17, 1 / SR)[np.argmax(np.abs(np.fft.rfft(y * np.hanning(len(y)), 1 << 17)))])
+    octs = lambda pre: [int(round(12 * np.log2(pk(pre, k, h) / b))) for k, h, b in ((2, 100, base[0]), (20, 1500, base[1]))]
+    # (the loudest partial can be another one in another octave: modulo 12)
+    base = [pk([], 2, 100), pk([], 20, 1500)]
+    up = ["30 trans 3"]; c("TRANSPOSE reaches both sides", [v % 12 for v in octs(up)] == [3, 3], str(octs(up)))
+    for name, pre in (("DRONE", []), ("MELODY", tap(40, ARP))):
+        lo = [pk(pre + tap(100, o), 20, 1500) for o in (OCTD, OCTU)]; dr = [pk(pre + tap(100, o), 2, 100) for o in (OCTD, OCTU)]
+        c(f"OCT moves both sides with {name} at hand", lo[1] > 1.9 * lo[0] and dr[1] > 1.9 * dr[0], f"high {lo[0]:.0f} -> {lo[1]:.0f} Hz, low {dr[0]:.0f} -> {dr[1]:.0f} Hz")
+    apart = tap(40, SEQ) + tap(80, ARP) + tap(120, OCTU) + tap(160, SEQ)
+    ups = lambda n, k, h: pk(apart + [l for i in range(n) for l in tap(200 + 40 * i, OCTU)], k, h)
+    v = [ups(n, k, h) for k, h in ((2, 100), (20, 1500)) for n in (2, 5)]
+    c("they keep their distance at the end of the range", abs(v[1] / v[0] - 1) < .01 and abs(v[3] / v[2] - 1) < .01, " ".join(f"{x:.0f}" for x in v))
+    one = [pk(tap(40, SEQ) + tap(100, OCTU) + tap(200, SEQ), 20, 1500), base[1]]; c("whole keyboard: OCT is the part's at hand", abs(one[0] / one[1] - 1) < .01, str(one))
+
+@group
 def panel_host(c):
     """the host's TRANSPOSE and arpeggio, MIDI"""
     P = tap(20, ARP) + ["40 enc 6 -1"] * 3 + [f"45 btn {HOME}", f"46 up {HOME}", f"50 enc {K2} -40", f"50 enc {K3} -40"]      # the organ
