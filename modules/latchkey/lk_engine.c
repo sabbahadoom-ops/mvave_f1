@@ -170,7 +170,13 @@ static void layer(void)
 {
     lk_loop_t *l = &lk_loop;
     if (l->layers && l->top[l->layers - 1u] == l->n) return;    /* (the last one is still empty) */
-    if (l->layers < LK_NLAYER) l->top[l->layers++] = l->n;
+    if (l->layers == LK_NLAYER) {
+        /* Keep the newest undo boundaries, merging the oldest two passes. */
+        for (uint32_t i = 1; i + 1u < LK_NLAYER; i++)
+            l->top[i] = l->top[i + 1u];
+        l->layers--;
+    }
+    l->top[l->layers++] = l->n;
 }
 static void roll(void)
 {
@@ -296,6 +302,8 @@ static void played(uint32_t part, uint32_t inst, uint32_t note, uint32_t vel)
                 v->glide = lk.part[part].q[Q_GLIDE] ? v->glide + (float)((int32_t)v->note - (int32_t)note) : 0.0f;
                 v->note = (uint8_t)note; last_note = note;
                 if (inst == LK_MOOG) lk_moog_on(&lk_w[part], v, 1);
+                for (uint32_t j = i + 1u; j < NVOICE; j++)
+                    if (!lk_voice[j].loop) lk_voice[j].gate = 0;
                 return;
             }
             v->gate = 0;
@@ -324,6 +332,8 @@ static void key_off(uint32_t part, uint32_t inst, uint32_t note)
         for (i = 0; i < nheld; i++) if (held[i].note != note) held[n++] = held[i];
         nheld = n;
         if (lk.part[part].q[Q_MONO] && n) {     /* back to the key still down */
+            /* A POLY voice can still be gated when MONO is enabled mid-chord. */
+            if (!top) let_go(part, inst, note, 0, 0);
             if (top) played(part, held[n - 1u].inst, held[n - 1u].note, held[n - 1u].vel);
             return;
         }
@@ -345,9 +355,12 @@ static void command(uint32_t what, uint32_t arg)
     case LKC_STOP: if (st == LK_PLAY || st == LK_DUB || st == LK_REC) { if (st == LK_REC) loop_state(LK_PLAY); loop_state(LK_STOP); } break;
     case LKC_UNDO: {
         lk_loop_t *l = &lk_loop;
-        for (i = 0; i < NOPEN; i++) open_[i].on = 0;
-        if (st == LK_REC) { loop_state(LK_EMPTY); l->n = l->layers = 0; l->len = 0; lk_stat.loop = LK_ARMED; break; }
+        if (st == LK_REC) {
+            for (i = 0; i < NOPEN; i++) open_[i].on = 0;
+            loop_state(LK_EMPTY); l->n = l->layers = 0; l->len = 0; lk_stat.loop = LK_ARMED; break; }
         while (l->layers) { uint32_t n = l->top[--l->layers]; if (n < l->n) { l->n = (uint8_t)n; break; } }
+        for (i = 0; i < NOPEN; i++)
+            if (open_[i].at >= l->n) open_[i].on = 0;
         let_go(LK_MELODY, 0, 0, 1, 1);
         for (i = 0; i < NV_DRONE; i++) {        /* of the bed only what is not in it any more */
             uint32_t k;

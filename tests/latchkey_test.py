@@ -345,6 +345,9 @@ def panel_split_octave(c):
 @group
 def panel_host(c):
     """the host's TRANSPOSE and arpeggio, MIDI"""
+    split = tap(20, SEQ) + ["70 arp 1", "100 key 20 100"] + note(200, 2) + note(350, 2)
+    a, _ = mod(split + ["1800 play 70 100", "2300 play 70 0", "2400 off 20", "2500 end"])
+    c("split drone taps preserve held melody arpeggio", rms(a, 1.9, 2.25) > .03)
     P = tap(20, ARP) + ["40 enc 6 -1"] * 3 + [f"45 btn {HOME}", f"46 up {HOME}", f"50 enc {K2} -40", f"50 enc {K3} -40"]      # the organ
     P = tap(20, ARP) + ["40 enc 6 1", f"50 enc {K2} -40", f"50 enc {K3} -3"]
     def peak(a, t): s = a[int(t * SR):int((t + .5) * SR)].mean(1); f = np.fft.rfftfreq(1 << 17, 1 / SR); return f[np.argmax(np.abs(np.fft.rfft(s * np.hanning(len(s)), 1 << 17)))]

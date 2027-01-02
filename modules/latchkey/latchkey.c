@@ -23,6 +23,7 @@ static latch_t latch[NLATCH];
 static uint32_t nlatch;
 static uint8_t key_note[27], key_inst[27];      /* what a key down plays in MELODY: the note + 1 */
 static int32_t shift;                           /* what the host's TRANSPOSE made of the last key */
+static uint32_t arp_keys;
 static uint32_t arp_mute;                       /* its arpeggio has taken a key of DRONE's: that one latches, no more */
 static uint32_t hold_id = NOBODY, hold_t, stored;       /* a button with something to do when held; SAVE was held over a key */
 static uint32_t save_t, want;                   /* the bank is to be written (the sound goes down first); 1 + the scene to come */
@@ -317,6 +318,7 @@ static void key(uint32_t k, uint32_t down, uint32_t vel)
     uint32_t n, d, raw;
     if (k > 26u) return;
     if (!down) {
+        arp_keys &= ~(1u << k);
         if (!key_note[k]) return;
         n = key_note[k] - 1u;
         key_note[k] = 0;
@@ -334,6 +336,12 @@ static void key(uint32_t k, uint32_t down, uint32_t vel)
     }
     d = is_drone(k);
     raw = note_of(k, d ? LK_DRONE : LK_MELODY);
+    /* Leave the host arpeggio on the held melody keys in split mode. */
+    if (d && lk.g[G_MODE] && arp_keys) {
+        n = (uint32_t)((int32_t)raw + shift);
+        if (n <= 127u) toggle(n, raw, vel);
+        return;
+    }
     n = hb_key_note(H, raw, k, vel);            /* TRANSPOSE, the scale lock and the arpeggio are the host's */
     if (n <= 127u) shift = (int32_t)n - (int32_t)raw;
     if (d) {
@@ -342,7 +350,7 @@ static void key(uint32_t k, uint32_t down, uint32_t vel)
         return;
     }
     arp_mute = 0;
-    if (n > 127u) return;
+    if (n > 127u) { arp_keys |= 1u << k; return; }
     key_inst[k] = lk.part[LK_MELODY].q[Q_INST];
     key_note[k] = (uint8_t)(n + 1u);
     pend_off[n >> 3] &= (uint8_t)~(1u << (n & 7u));
