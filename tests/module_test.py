@@ -68,6 +68,13 @@ d = np.diff(onsets(a)); check("follows a MIDI clock at 100 BPM", len(d) >= 6 and
 check("MIDI stop stops", len(onsets(a[:int(5.05 * SR)])) == len(onsets(a)) and rms(a, 6.5, 7) < 1e-4)
 
 print("PLAY")
+_, s = run(tap(50, PLAY) + [f"200 enc {PRESETS} 1"] + tap(300, SAVE) + ["600 end"])
+check("pending preset cannot overwrite bank", "bank 0" in s)
+for count in (24, 33):
+    burst = [f"100 midi 0x90 {40 + i} 100" for i in range(count)]
+    a, _ = run(["10 midi 0x90 45 100"] + burst + ["100 midi 0xB0 123 0", "2000 end"])
+    check(f"release after {count} notes", rms(a, 1.5, 2) < .001)
+
 a, _ = run(tap(50, PLAY) + tap(4000, PLAY) + ["7000 end"])
 check("stop goes quiet", rms(a, 6.5, 7) < 2e-3, f"{rms(a, 6.5, 7):.5f}")
 a, _ = run(KICK + tap(50, PLAY) + note(2500, WHITE[15]) + ["12000 end"])
@@ -133,6 +140,11 @@ j, a, _ = state([f"1 key {BLACK[i]}" for i in range(1, 8)] + W6 + note(40, BLACK
 o = (onsets(a, gap=2000) / SR * 1000 - t0) / step
 check("EDIT held clears", sum(j["drum"][0][1:]) == 0 and j["drum"][1:] == j0["drum"][1:])
 check("TAP writes on the nearest step, and it sounds once", j["drum"][0][0] == 1 << 2 | 1 << 7 | 1 << 9 and len(o[o > 0]) == 3, f"{j['drum'][0][0]:016b}, heard at steps {np.round(o[o > 0], 2)}")
+
+j, _, _ = state(tap(10, PLAY) + note(120, WHITE[5]) + tap(200, REC) + tap(250, SEL)
+                + note(300, BLACK[0]) + note(730, BLACK[10]), 4300)
+check("TAP writes the queued drum pattern", j["drum"][0] == j0["drum"][0]
+      and j["drum"][1][0] == (j0["drum"][1][0] | (1 << 6)))
 
 print("the pattern buttons")
 j, _, _ = state(tap(5, SEQ)); check("SEQ varies the 303's pattern only", j["bass"][0] != j0["bass"][0] and j["bass"][1:] == j0["bass"][1:] and j["drum"] == j0["drum"])

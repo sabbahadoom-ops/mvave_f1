@@ -275,6 +275,7 @@ static void key(uint32_t k, uint32_t down, uint32_t vel)
 static void save_jam(void)
 {
     char t[20];
+    if (aj_ctl.want_jam) { say("WAIT FOR BAR"); return; }
     aj_jam_t was = bank.jam[jam_no];
     bank.jam[jam_no] = aj;
     bank.magic = MAGIC;
@@ -683,6 +684,7 @@ static void draw_knobs(void)
 
 static void keep(void)                          /* the jam as it stands, a while after the last change */
 {
+    if (aj_ctl.want_jam) return;
     live_rec.magic = MAGIC;
     live_rec.jam_no = (uint8_t)jam_no;
     live_rec.jam = aj;

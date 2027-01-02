@@ -50,7 +50,8 @@ static bq_t tone, rumble, df_lp, df_hp, dly_lp, dly_hp, rv_hp;
 enum { E_TRIG, E_SLIDE, E_OFF };
 typedef struct { uint16_t at; uint8_t kind, note, accent; } bev_t;
 typedef struct { uint16_t at; uint8_t lane; float gain; } dev_t;
-#define EV_MAX 24u
+#define LQ 32u
+#define EV_MAX (LQ + 8u)    /* live queue plus sequencer and transport events */
 static bev_t bev[EV_MAX];
 static dev_t dev[EV_MAX];
 static uint32_t nbev, ndev;
@@ -62,9 +63,8 @@ static uint32_t clk_n, clk_seen, clk_due, ext_idle;     /* the MIDI clock */
 static float clk_len, clk_since;
 
 /* notes played by hand: a ring the main loop fills */
-#define LQ 32u
 static volatile uint32_t lq[LQ], lq_w;
-static uint32_t lq_r;
+static volatile uint32_t lq_r, lq_overflow;
 static uint8_t held[8];
 static uint32_t nheld;
 
@@ -109,8 +109,8 @@ static void take_pending(void)
 static void step(uint32_t at)
 {
     uint32_t l, i, st, len, d = dpos;
-    float base = step_base(), sw = swing();
     if (!d) take_pending();
+    float base = step_base(), sw = swing();
     if (d >= bar_len()) d = dpos = 0;
     if (!d && ending) {                         /* one last hit, and the echoes ring out */
         if (!(aj.mute & 1u)) drum_ev(at, AJ_BD, knob(P_LV0));
@@ -154,14 +154,23 @@ static void step(uint32_t at)
 static void tap(uint32_t lane)                  /* the 606's TAP: onto the nearest step */
 {
     uint32_t late = since > 0.5f * step_len, i = ((uint32_t)aj_ctl.dstep + late) % bar_len();
-    uint8_t *m = aj.drum[aj.dsel][lane];
-    if (late) tapped |= 1u << lane;             /* that step has sounded already */
+    uint32_t slot = aj_ctl.want_d >= 0 ? (uint32_t)aj_ctl.want_d : aj.dsel;
+    uint8_t *m = aj.drum[slot][lane];
+    if (late && (slot == aj.dsel || !i)) tapped |= 1u << lane;             /* that step has sounded already */
     aj_mask_set(m, aj_mask(m) | 1u << i);
     aj_ctl.changed++;
 }
 static void live(void)
 {
-    while (lq_r != lq_w) {
+    const uint32_t end = lq_w;
+    if (lq_overflow) {
+        lq_r = end;
+        lq_overflow = 0;
+        nheld = 0;
+        bass_ev(0, E_OFF, 0, 0);
+        return;
+    }
+    while (lq_r != end) {
         uint32_t e = lq[lq_r % LQ], note = e & 127u, vel = e >> 8 & 127u, i, k;
         lq_r++;
         if (e >> 16 == 1u) {                    /* a drum */
@@ -252,7 +261,15 @@ void aj_engine_midi_rt(uint32_t st)
         aj_ctl.stop = 1;
     }
 }
-static void lq_put(uint32_t e) { lq[lq_w % LQ] = e; lq_w++; }
+static void lq_put(uint32_t e)
+{
+    if (lq_w - lq_r >= LQ) {
+        lq_overflow = 1;
+        return;
+    }
+    lq[lq_w % LQ] = e;
+    lq_w++;
+}
 void aj_live_note(uint32_t note, uint32_t vel) { lq_put((note & 127u) | (vel & 127u) << 8); }
 void aj_live_drum(uint32_t lane, uint32_t vel, uint32_t write)
 {
