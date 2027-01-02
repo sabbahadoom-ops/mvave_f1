@@ -149,6 +149,7 @@ static void turn(uint32_t knob, int32_t c)
 /* ---- keys, buttons, encoders */
 static void set_sa(int32_t key, int32_t oct)
 {
+    if (cur.key == key && cur.oct == oct) return;
     cur.key = (uint8_t)key; cur.oct = (int8_t)oct;
     touched(15);
 }

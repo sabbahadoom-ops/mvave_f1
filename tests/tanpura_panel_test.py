@@ -63,6 +63,8 @@ check("quiet enough for the host to write the settings", loud - 6 < 8, f"{loud -
 check("PLAY lights up", (L[0][PLAY], L[1][PLAY], L[2][PLAY]) == ("2", "1", "2"))
 check("of the keys only the Sa's, C#3, is lit", [i for i in range(27) if L[0][14 + i] != "0"] == [8])
 check("FX, LFO, ARP and REC are dark, ENV is the page", L[0][FX] == L[0][LFO] == L[0][ARP] == L[0][REC] == "0" and (L[0][ENV], L[0][EDIT], L[0][GLO]) == ("1", "2", "2"))
+a, _ = run(tap(10, PLAY) + [f"{t} midi 0x90 49 100" for t in range(10, 3000, 20)] + ["3000 end"])
+check("repeated Sa keeps the strings playing", rms(a, 1, 2.9) > .01)
 for nm, ls, n in (("a key", key(40, 11), 52), ("the lowest key", key(40, 0), 41), ("the highest, an octave up", key(40, 26) + tap(80, OCTU), 79), ("an octave down", tap(40, OCTD), 37),
                   ("a MIDI note", ["40 midi 0x90 45 90", "50 midi 0x80 45 0"], 45), ("a MIDI note out of reach", ["40 midi 0x90 100 90"], 76), ("a MIDI note an octave lower", ["40 midi 0x90 33 90"], 33)):
     l, _, _, a, s = state(STILL + only(1) + ls + tap(300, PLAY) + ["1900 leds"], 6000)
